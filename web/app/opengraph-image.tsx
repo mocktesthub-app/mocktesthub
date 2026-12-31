@@ -1,4 +1,5 @@
 import { ImageResponse } from 'next/og';
+import { SITE_HOST } from './lib/siteUrl';
 
 // The picture shown when a link to the site is shared (WhatsApp, Telegram, X, Facebook…)
 export const alt = 'Mock Test Hub: mock tests, typing tests and exam notices';
@@ -51,7 +52,7 @@ export default function OpenGraphImage() {
               </div>
             ))}
           </div>
-          <div style={{ display: 'flex', fontSize: 26, color: '#93c5fd' }}>mocktesthub.vercel.app</div>
+          <div style={{ display: 'flex', fontSize: 26, color: '#93c5fd' }}>{SITE_HOST}</div>
         </div>
       </div>
     ),

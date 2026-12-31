@@ -1,6 +1,6 @@
 # Mock Test Hub for Windows
 
-A Tauri 2 app that shows https://mocktesthub.vercel.app in its own window, for
+A Tauri 2 app that shows https://mocktesthub2027.vercel.app in its own window, for
 Windows x64 (Intel/AMD) and ARM64 (Snapdragon X).
 
 ## What it adds to the website

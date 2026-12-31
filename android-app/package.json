@@ -1,6 +1,6 @@
 {
   "name": "mocktesthub-android",
-  "version": "2.2.9",
+  "version": "2.3.0",
   "main": "index.ts",
   "private": true,
   "scripts": {

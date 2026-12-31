@@ -7,7 +7,7 @@
   ],
   "remote": {
     "urls": [
-      "https://mocktesthub.vercel.app/*",
+      "https://mocktesthub2027.vercel.app/*",
       "http://localhost:3000/*"
     ]
   },

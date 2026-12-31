@@ -3,7 +3,7 @@
  */
 
 export const LOCAL_API_URL = 'http://192.168.1.14:3000/api/db';
-export const PROD_API_URL = 'https://mocktesthub.vercel.app/api/db';
+export const PROD_API_URL = 'https://mocktesthub2027.vercel.app/api/db';
 
 // Release builds must ONLY ever talk to the deployed backend.
 // Previously API_URL was hard-wired to LOCAL_API_URL, so every release build:

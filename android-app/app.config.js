@@ -11,7 +11,7 @@ module.exports = {
     name: 'MockTest Hub',
     slug: 'mocktesthub',
     scheme: 'mocktesthub',
-    version: '2.2.9',
+    version: '2.3.0',
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'automatic',
@@ -19,7 +19,7 @@ module.exports = {
     android: {
       package: 'com.mocktesthub',
       // Higher than any version of the old app on Google Play
-      versionCode: 120,
+      versionCode: 121,
       adaptiveIcon: {
         foregroundImage: './assets/android-icon-foreground.png',
         backgroundImage: './assets/android-icon-background.png',
@@ -42,7 +42,7 @@ module.exports = {
       './plugins/withBrandSplash',
     ],
     extra: {
-      apiBase: 'https://mocktesthub.vercel.app',
+      apiBase: 'https://mocktesthub2027.vercel.app',
       firebase: hasFirebase,
       // Google sign-in (same OAuth clients as the old app)
       googleWebClientId: '570110856860-a2h946nit7obiguglnjedffflto1oq95.apps.googleusercontent.com',

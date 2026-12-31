@@ -89,7 +89,7 @@ export const roomExamUrl = (room: { testId: string; mode: string; startedAt: str
   return `/exam/${room.testId}${from ? `?roomStart=${from}` : ''}`;
 };
 export const LIMIT_MIN = 2, LIMIT_MAX = 50, LIMIT_PICKS = [5, 10, 20, 50];
-export const SITE_ORIGIN = 'https://mocktesthub.vercel.app';
+export { SITE_URL as SITE_ORIGIN } from '../lib/siteUrl';
 
 export function fmtTime(sec: number) {
   const s = Math.max(0, Math.round(sec || 0));

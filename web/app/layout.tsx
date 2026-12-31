@@ -23,7 +23,7 @@ export const viewport: Viewport = {
   maximumScale: 5,
 };
 
-const SITE_URL = "https://mocktesthub.vercel.app";
+import { SITE_URL } from "./lib/siteUrl";
 const SITE_TITLE = "Mock Test Hub - India's #1 Govt Exam Prep Site";
 const SITE_DESCRIPTION = "Get mock tests, live result/admit card/answer key updates, and access passes for SSC, Railways, UGC NET, Teaching, and State Exams.";
 

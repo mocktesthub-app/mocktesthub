@@ -111,7 +111,7 @@ export function NoticeScreen({ notice }: { notice: Notice }) {
     finally { setSaving(''); }
   };
   const share = () => Share.share({
-    message: `${hi && n.titleHi ? n.titleHi : n.title}${n.lastDate ? `\n${tr('Last date')}: ${n.lastDate}` : ''}\nhttps://mocktesthub.vercel.app/updates/${n.id}`,
+    message: `${hi && n.titleHi ? n.titleHi : n.title}${n.lastDate ? `\n${tr('Last date')}: ${n.lastDate}` : ''}\nhttps://mocktesthub2027.vercel.app/updates/${n.id}`,
   }).catch(() => {});
 
   return (

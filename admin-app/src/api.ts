@@ -12,7 +12,7 @@ import { Platform } from 'react-native';
 const TOKEN_KEY = 'mth_admin_token';
 const USER_KEY = 'mth_admin_user';
 const SERVER_KEY = 'mth_admin_server';
-export const DEFAULT_SERVER: string = (Constants.expoConfig?.extra as any)?.apiBase || 'https://mocktesthub.vercel.app';
+export const DEFAULT_SERVER: string = (Constants.expoConfig?.extra as any)?.apiBase || 'https://mocktesthub2027.vercel.app';
 
 export type StaffUser = { id: string; name: string; email: string; role: string; candidateCode?: string };
 
@@ -31,6 +31,8 @@ export function onSignedOut(fn: () => void) {
 
 export async function loadSession(): Promise<StaffUser | null> {
   server = (await AsyncStorage.getItem(SERVER_KEY)) || DEFAULT_SERVER;
+  // The site moved from mocktesthub.vercel.app: a server saved before the move is dropped
+  if (/\/\/mocktesthub\.vercel\.app/.test(server)) { server = DEFAULT_SERVER; await AsyncStorage.removeItem(SERVER_KEY); }
   token = await secure.getItemAsync(TOKEN_KEY);
   const raw = await AsyncStorage.getItem(USER_KEY);
   return token && raw ? JSON.parse(raw) : null;

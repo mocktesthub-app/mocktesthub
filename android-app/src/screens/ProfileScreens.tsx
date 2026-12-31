@@ -215,8 +215,8 @@ export function ReferralsScreen() {
   }, [user.id, refreshUser]);
   const share = () => Share.share({
     message: hi
-      ? `MockTest Hub पर सरकारी परीक्षाओं की तैयारी करें! मेरा रेफ़रल कोड ${user.referralCode} इस्तेमाल करें: https://mocktesthub.vercel.app/auth?ref=${user.referralCode}`
-      : `Prepare for government exams on MockTest Hub! Use my referral code ${user.referralCode}: https://mocktesthub.vercel.app/auth?ref=${user.referralCode}`,
+      ? `MockTest Hub पर सरकारी परीक्षाओं की तैयारी करें! मेरा रेफ़रल कोड ${user.referralCode} इस्तेमाल करें: https://mocktesthub2027.vercel.app/auth?ref=${user.referralCode}`
+      : `Prepare for government exams on MockTest Hub! Use my referral code ${user.referralCode}: https://mocktesthub2027.vercel.app/auth?ref=${user.referralCode}`,
   });
   const steps = hi
     ? ['अपना कोड या लिंक दोस्त को भेजें।', 'दोस्त साइन अप करते समय आपका कोड डालें।', 'दोस्त अपना पहला मॉक टेस्ट पूरा करें, टेस्ट के समय का कम से कम 3/4 हिस्सा लगाकर।', 'आपको 20 और दोस्त को 10 कॉइन्स मिलते हैं। हर दोस्त पर एक बार।']

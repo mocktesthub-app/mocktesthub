@@ -190,8 +190,8 @@ export function AnalysisScreen({ testId, attemptId, offline }: { testId: string;
   const cbat = isCbatTest(testId, catalog);
   const shareScore = () => Share.share({
     message: hi
-      ? `मैंने MockTest Hub पर "${record.title}" में ${round2(record.score)}/${record.maxScore} अंक पाए (${Math.round(record.accuracy || 0)}% सटीकता)। आप भी दें: https://mocktesthub.vercel.app`
-      : `I scored ${round2(record.score)}/${record.maxScore} in "${record.title}" on MockTest Hub (${Math.round(record.accuracy || 0)}% accuracy). Try it: https://mocktesthub.vercel.app`,
+      ? `मैंने MockTest Hub पर "${record.title}" में ${round2(record.score)}/${record.maxScore} अंक पाए (${Math.round(record.accuracy || 0)}% सटीकता)। आप भी दें: https://mocktesthub2027.vercel.app`
+      : `I scored ${round2(record.score)}/${record.maxScore} in "${record.title}" on MockTest Hub (${Math.round(record.accuracy || 0)}% accuracy). Try it: https://mocktesthub2027.vercel.app`,
   }).catch(() => {});
 
   return (

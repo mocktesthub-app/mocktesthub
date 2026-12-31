@@ -32,7 +32,7 @@ export interface ScorecardData {
   sections: ScorecardSection[];
 }
 
-const SITE = 'mocktesthub.vercel.app';
+import { SITE_HOST as SITE } from '../lib/siteUrl';
 const NAVY = '#1e4e79';
 const NAVY_DARK = '#0f2f4f';
 const INK = '#0f172a';

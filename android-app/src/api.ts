@@ -12,7 +12,7 @@ import { Platform } from 'react-native';
 
 const TOKEN_KEY = 'mth_token';
 const SERVER_KEY = 'mth_server';
-export const DEFAULT_SERVER: string = (Constants.expoConfig?.extra as any)?.apiBase || 'https://mocktesthub.vercel.app';
+export const DEFAULT_SERVER: string = (Constants.expoConfig?.extra as any)?.apiBase || 'https://mocktesthub2027.vercel.app';
 
 // The browser preview (development only) has no secure storage
 const secure = Platform.OS === 'web'
@@ -30,6 +30,8 @@ export function onSignedOut(fn: () => void) {
 
 export async function loadToken() {
   server = (await AsyncStorage.getItem(SERVER_KEY)) || DEFAULT_SERVER;
+  // The site moved from mocktesthub.vercel.app: a server saved before the move is dropped
+  if (/\/\/mocktesthub\.vercel\.app/.test(server)) { server = DEFAULT_SERVER; await AsyncStorage.removeItem(SERVER_KEY); }
   token = await secure.getItemAsync(TOKEN_KEY);
   return token;
 }

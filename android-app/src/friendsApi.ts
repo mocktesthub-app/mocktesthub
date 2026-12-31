@@ -56,7 +56,7 @@ export interface ChatMessage {
 
 export const LIMIT_MIN = 2, LIMIT_MAX = 50, LIMIT_PICKS = [5, 10, 20, 50];
 export const ANYTIME_HOURS = [24, 72, 168];
-export const SITE = 'https://mocktesthub.vercel.app';
+export const SITE = 'https://mocktesthub2027.vercel.app';
 export const roomLink = (code: string) => `${SITE}/friends/${code}`;
 
 export const api = <T = any>(action: string, data: Record<string, unknown> = {}) => request<T>(action, data);

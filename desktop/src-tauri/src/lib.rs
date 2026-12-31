@@ -23,7 +23,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt as AutostartExt};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
-const SITE_HOST: &str = "mocktesthub.vercel.app";
+const SITE_HOST: &str = "mocktesthub2027.vercel.app";
 const MAIN: &str = "main";
 
 static EXAM_MODE: AtomicBool = AtomicBool::new(false);

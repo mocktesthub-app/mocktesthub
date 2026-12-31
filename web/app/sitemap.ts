@@ -2,7 +2,7 @@ import type { MetadataRoute } from 'next';
 import { prisma } from './lib/prisma';
 import { buildTestSeriesPath } from './lib/testSeriesUrl';
 
-const SITE_URL = 'https://mocktesthub.vercel.app';
+import { SITE_URL } from './lib/siteUrl';
 
 // Regenerate at most once an hour — sitemap freshness doesn't need to be per-request.
 export const revalidate = 3600;

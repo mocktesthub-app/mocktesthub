@@ -9,14 +9,14 @@ module.exports = {
   expo: {
     name: 'MTH Admin',
     slug: 'mth-admin',
-    version: '2.1.1',
+    version: '2.1.2',
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'automatic',
     splash: { image: './assets/splash-icon.png', resizeMode: 'contain', backgroundColor: '#1e4e79' },
     android: {
       package: 'com.mocktesthub.adminhub',
-      versionCode: 4,
+      versionCode: 5,
       adaptiveIcon: {
         foregroundImage: './assets/android-icon-foreground.png',
         backgroundImage: './assets/android-icon-background.png',
@@ -34,7 +34,7 @@ module.exports = {
       './plugins/withLocalTestServer',
     ],
     extra: {
-      apiBase: 'https://mocktesthub.vercel.app',
+      apiBase: 'https://mocktesthub2027.vercel.app',
       firebase: hasFirebase,
     },
   },
