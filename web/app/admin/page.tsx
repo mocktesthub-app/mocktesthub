@@ -1,0 +1,4652 @@
+"use client";
+
+import React, { useState, useEffect, useMemo } from 'react';
+import Link from 'next/link';
+import { useAuth, MockUser, MockTestRecord, Notice } from '../AuthContext';
+import { TRANSLATIONS } from '../translations';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend
+} from 'recharts';
+import { Upload, Database, Users, TrendingUp, BarChart2, BookOpen, AlertCircle, CheckCircle2, CheckCheck, Search, Trash2, Edit, Calendar, UserCheck, RefreshCw, X, Award, ChevronRight, FileText, Sun, Moon, Bell, PlusCircle, FolderPlus, Layers, Globe, ArrowLeft, Menu, Coins, Megaphone, MessageSquare, MessageCircle, ArrowUp, ArrowDown, Gift, Lightbulb, Key, ShieldAlert, Zap, Sparkles, Inbox, Share2, FolderLock, Cloud, Keyboard, RotateCcw, MonitorSmartphone } from 'lucide-react';
+import { useIsMobile } from '../useIsMobile';
+import { BulkQuestionImporter } from './components/BulkQuestionImporter';
+import { MockTestManager } from './components/MockTestManager';
+import { DatabaseMonitor } from './components/DatabaseMonitor';
+import { VocabManager } from './components/VocabManager';
+import NoticeInnerDetailsManager from './components/NoticeInnerDetailsManager';
+import { InquiryManager } from './components/InquiryManager';
+import { IntegrityManager } from './components/IntegrityManager';
+import { PlatformManager } from './components/PlatformManager';
+import TargetExamsInsight from './components/TargetExamsInsight';
+import { platformLabel } from '../lib/platformLabels';
+import { isValidAnswerKey } from '../lib/examScoring';
+import { ContactLinksManager } from './components/ContactLinksManager';
+import { DocumentLockerManager } from './components/DocumentLockerManager';
+import { TypingTestManager } from './components/TypingTestManager';
+import { TypingAttemptManager } from './components/TypingAttemptManager';
+import { AdminTestAnalysisModal } from './components/AdminTestAnalysisModal';
+import { ReportedQuestionsManager } from './components/ReportedQuestionsManager';
+import type { LivePresence } from './components/LiveNowPanel';
+import { UserManagement } from './components/UserManagement';
+import { SupportHelpdesk } from './components/SupportHelpdesk';
+
+// ============================================================================
+// MOCK ANALYTICS DATA FOR REPORT GENERATION
+// ============================================================================
+const percentileData = [
+  { testName: 'Mock 1', studentPercentile: 72, topperPercentile: 99 },
+  { testName: 'Mock 2', studentPercentile: 78, topperPercentile: 98 },
+  { testName: 'Mock 3', studentPercentile: 82, topperPercentile: 99 },
+  { testName: 'Mock 4', studentPercentile: 85, topperPercentile: 100 },
+  { testName: 'Mock 5', studentPercentile: 89, topperPercentile: 99 },
+  { testName: 'Mock 6', studentPercentile: 93, topperPercentile: 100 },
+];
+
+const sectionalTimeData = [
+  { section: 'Quantitative', studentTimeMin: 22, topperTimeMin: 18, avgUserTimeMin: 25 },
+  { section: 'Reasoning', studentTimeMin: 14, topperTimeMin: 11, avgUserTimeMin: 16 },
+  { section: 'English', studentTimeMin: 10, topperTimeMin: 8, avgUserTimeMin: 12 },
+  { section: 'General Awareness', studentTimeMin: 6, topperTimeMin: 5, avgUserTimeMin: 7 },
+];
+
+const accuracySpeedVariance = [
+  { difficulty: 'Easy', studentAccuracy: 95, topperAccuracy: 98, timePerQSeconds: 32 },
+  { difficulty: 'Medium', studentAccuracy: 84, topperAccuracy: 90, timePerQSeconds: 58 },
+  { difficulty: 'Hard', studentAccuracy: 56, topperAccuracy: 72, timePerQSeconds: 92 },
+];
+
+const scoreVariance = [
+  { name: 'Student Score', value: 162.5 },
+  { name: 'Topper Score', value: 186.0 },
+  { name: 'Cutoff Score', value: 135.0 },
+  { name: 'Avg Score', value: 114.5 },
+];
+
+// ============================================================================
+// HELPER: Format seconds into Hh Mm Ss (same logic as analysis page)
+// ============================================================================
+const formatExactTime = (secs: number): string => {
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = secs % 60;
+  if (h > 0) return `${h}h ${m.toString().padStart(2, '0')}m ${s.toString().padStart(2, '0')}s`;
+  return `${m}m ${s.toString().padStart(2, '0')}s`;
+};
+
+const computeExactTimeSpent = (session: any): number => {
+  // Priority 1: Sum per-question elapsedSeconds — same as analysis page
+  if (session.responses && Object.keys(session.responses).length > 0) {
+    const total = Object.values(session.responses).reduce(
+      (sum: number, r: any) => sum + (r?.elapsedSeconds ?? 0), 0
+    ) as number;
+    if (total > 0) return total;
+  }
+  // Fallback 1: timeSpentSeconds if recorded
+  if (session.timeSpentSeconds && session.timeSpentSeconds > 0) return session.timeSpentSeconds;
+  // Fallback 2: timer-elapsed (totalDuration - timeRemaining)
+  if (session.durationSeconds && session.durationSeconds > 0) return session.durationSeconds;
+  return 0;
+};
+
+
+// ============================================================================
+// CORE ADMIN COMPONENT
+// ============================================================================
+export default function AdminAnalytics() {
+  const { isMobile, isMounted } = useIsMobile();
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const tabInitializedRef = React.useRef(false);
+  const [activeTab, setActiveTab] = useState<'upload' | 'analytics' | 'users' | 'locker' | 'typing' | 'typing_attempts' | 'notices' | 'notice_details' | 'testimonials' | 'categories' | 'subcategories' | 'subsubcategories' | 'mocks' | 'reports' | 'announcements' | 'support' | 'dbmonitor' | 'feedback' | 'attempts' | 'suggestions' | 'vocab' | 'practice_series' | 'app_practice_series' | 'inquiries' | 'contact_links' | 'integrity' | 'platforms'>('analytics');
+
+  const selectTab = (tab: 'upload' | 'analytics' | 'users' | 'locker' | 'typing' | 'typing_attempts' | 'notices' | 'notice_details' | 'testimonials' | 'categories' | 'subcategories' | 'subsubcategories' | 'mocks' | 'reports' | 'announcements' | 'support' | 'dbmonitor' | 'feedback' | 'attempts' | 'suggestions' | 'vocab' | 'practice_series' | 'app_practice_series' | 'inquiries' | 'contact_links' | 'integrity' | 'platforms') => {
+    setActiveTab(tab);
+    setMobileSidebarOpen(false);
+  };
+  const [jsonInput, setJsonInput] = useState<string>('');
+  const [pendingInquiriesCount, setPendingInquiriesCount] = useState<number>(0);
+
+  const fetchInquiriesCount = async () => {
+    try {
+      const res = await fetch('/api/inquiries?status=PENDING');
+      const data = await res.json();
+      if (data.success && Array.isArray(data.inquiries)) {
+        setPendingInquiriesCount(data.inquiries.length);
+      }
+    } catch (e) {
+      // Silently ignore
+    }
+  };
+
+  // Support helpdesk: unread messages (sidebar badge); the section itself is SupportHelpdesk
+  const [supportUnread, setSupportUnread] = useState(0);
+
+  // Feedbacks state
+  const [feedbacksList, setFeedbacksList] = useState<any[]>([]);
+  const [loadingFeedbacks, setLoadingFeedbacks] = useState(false);
+
+  // Attempts state
+  const [attemptsList, setAttemptsList] = useState<any[]>([]);
+  const [loadingAttempts, setLoadingAttempts] = useState(false);
+  const [attemptsSearch, setAttemptsSearch] = useState('');
+  const [attemptsPlatformFilter, setAttemptsPlatformFilter] = useState<'all' | 'web' | 'app' | 'mobile_web'>('all');
+  const [attemptsStatusFilter, setAttemptsStatusFilter] = useState<'all' | 'ONGOING' | 'COMPLETED' | 'AUTO_SUBMITTED'>('all');
+  const [selectedAnalysisSessionId, setSelectedAnalysisSessionId] = useState<string | null>(null);
+  const [attemptsPage, setAttemptsPage] = useState(1);
+  const [attemptsPageSize, setAttemptsPageSize] = useState(25);
+
+  const fetchAttempts = async () => {
+    setLoadingAttempts(true);
+    try {
+      const res = await fetch('/api/db', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'get-attempts' })
+      });
+      const data = await res.json();
+      if (data.success) {
+        setAttemptsList(data.attempts || []);
+      }
+    } catch (e) {
+      console.error('Failed to fetch attempts:', e);
+    } finally {
+      setLoadingAttempts(false);
+    }
+  };
+
+  const handleAdminResetAttempt = async (userId: string, sessionId: string, userName: string, sessionTitle: string) => {
+    if (!confirm(`Are you sure you want to reset the attempt for ${userName} on "${sessionTitle}"? The candidate will be able to take the test again.`)) return;
+    try {
+      const res = await fetch('/api/db', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'reset-attempt',
+          data: { userId, sessionId }
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast('Attempt reset successfully');
+        fetchAttempts();
+      } else {
+        showToast('Failed to reset attempt: ' + (data.error || 'Unknown error'));
+      }
+    } catch (e: any) {
+      console.error(e);
+      showToast('Error resetting attempt: ' + e.message);
+    }
+  };
+
+  const handleAdminClearSession = async (userId: string, testId: string, userName: string, sessionTitle: string) => {
+    if (!confirm(`Are you sure you want to clear the ongoing session for ${userName} on "${sessionTitle}"?`)) return;
+    try {
+      const res = await fetch('/api/db', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'clear-ongoing-session',
+          data: { userId, testId }
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast('Ongoing session cleared successfully');
+        fetchAttempts();
+      } else {
+        showToast('Failed to clear session: ' + (data.error || 'Unknown error'));
+      }
+    } catch (e: any) {
+      console.error(e);
+      showToast('Error clearing session: ' + e.message);
+    }
+  };
+
+  const fetchFeedbacks = async () => {
+    setLoadingFeedbacks(true);
+    try {
+      const res = await fetch('/api/feedback');
+      const data = await res.json();
+      if (data.success) {
+        setFeedbacksList(data.feedbacks || []);
+      }
+    } catch (e) {
+      console.error('Failed to fetch feedbacks:', e);
+    } finally {
+      setLoadingFeedbacks(false);
+    }
+  };
+
+  const deleteFeedback = async (id: string) => {
+    const confirmDelete = window.confirm("Are you sure you want to delete this feedback and rating entry? This action cannot be undone.");
+    if (!confirmDelete) return;
+
+    try {
+      const res = await fetch(`/api/feedback?id=${id}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast('Feedback deleted successfully.');
+        setFeedbacksList(prev => prev.filter(f => f.id !== id));
+      } else {
+        showToast(data.error || 'Failed to delete feedback.');
+      }
+    } catch (e: any) {
+      console.error('Failed to delete feedback:', e);
+      showToast(e.message || 'Connection error');
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'feedback') {
+      fetchFeedbacks();
+    } else if (activeTab === 'attempts') {
+      fetchAttempts();
+    } else if (activeTab === 'users' || activeTab === 'reports' || activeTab === 'analytics') {
+      refreshUsersList();
+    }
+    fetchInquiriesCount();
+  }, [activeTab]);
+
+  useEffect(() => {
+    refreshUsersList();
+    fetchInquiriesCount();
+  }, []);
+
+  const [uploadStatus, setUploadStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [parsedQuestions, setParsedQuestions] = useState<any[]>([]);
+  const [selectedUploadTestId, setSelectedUploadTestId] = useState<string>('');
+  const [previewQuestionIndex, setPreviewQuestionIndex] = useState<number>(0);
+  const [previewLanguage, setPreviewLanguage] = useState<'en' | 'hi'>('en');
+
+  // Easy Form Importer states
+  const [importerMode, setImporterMode] = useState<'json' | 's3_url' | 'form'>('json');
+  const [formTextEn, setFormTextEn] = useState('');
+  const [formTextHi, setFormTextHi] = useState('');
+  const [opt1En, setOpt1En] = useState('');
+  const [opt1Hi, setOpt1Hi] = useState('');
+  const [opt2En, setOpt2En] = useState('');
+  const [opt2Hi, setOpt2Hi] = useState('');
+  const [opt3En, setOpt3En] = useState('');
+  const [opt3Hi, setOpt3Hi] = useState('');
+  const [opt4En, setOpt4En] = useState('');
+  const [opt4Hi, setOpt4Hi] = useState('');
+  const [opt5En, setOpt5En] = useState('');
+  const [opt5Hi, setOpt5Hi] = useState('');
+  const [formCorrectIndex, setFormCorrectIndex] = useState(0);
+  // Numerical-answer questions (JEE Section B): no options, the admin types the correct number
+  const [formAnswerType, setFormAnswerType] = useState<'mcq' | 'numerical'>('mcq');
+  const [formAnswerValue, setFormAnswerValue] = useState('');
+  const [formExplanationEn, setFormExplanationEn] = useState('');
+  const [formExplanationHi, setFormExplanationHi] = useState('');
+  const [formPositiveMarks, setFormPositiveMarks] = useState<string>('');
+  const [formNegativeMarks, setFormNegativeMarks] = useState<string>('');
+  const [formQuestionsList, setFormQuestionsList] = useState<any[]>([]);
+  const [editingQuestionIndex, setEditingQuestionIndex] = useState<number | null>(null);
+
+  // Question sections setup
+  const defaultSections = [
+    "General Studies",
+    "Quantitative Aptitude",
+    "General Intelligence & Reasoning",
+    "English Comprehension",
+    "Mathematics",
+    "General Awareness"
+  ];
+  const [selectedSection, setSelectedSection] = useState('General Studies');
+  const [customSectionName, setCustomSectionName] = useState('');
+
+  const getAvailableSections = () => {
+    const fromForm = formQuestionsList.map(q => q.section).filter(Boolean);
+    const fromParsed = parsedQuestions.map(q => q.section).filter(Boolean);
+    const allSecs = [...defaultSections, ...fromForm, ...fromParsed];
+    return Array.from(new Set(allSecs));
+  };
+
+  // Notices states
+  const [noticeTitle, setNoticeTitle] = useState('');
+  const [noticeTitleHi, setNoticeTitleHi] = useState('');
+  const [noticeType, setNoticeType] = useState('EXAM DATE');
+  const [noticeCategory, setNoticeCategory] = useState<'notice' | 'result' | 'admit_card'>('notice');
+  const [noticeDate, setNoticeDate] = useState(new Date().toISOString().split('T')[0]);
+  const [noticeSearch, setNoticeSearch] = useState('');
+  const [noticeUrl, setNoticeUrl] = useState('');
+  const [noticeLastDate, setNoticeLastDate] = useState('');
+
+  // Announcements states
+  const [announcementTitle, setAnnouncementTitle] = useState('');
+  const [announcementTitleHi, setAnnouncementTitleHi] = useState('');
+  const [announcementType, setAnnouncementType] = useState('NEWS');
+  const [announcementDate, setAnnouncementDate] = useState(new Date().toISOString().split('T')[0]);
+  const [announcementUrl, setAnnouncementUrl] = useState('');
+  const [announcementImageUrl, setAnnouncementImageUrl] = useState('');
+  const [announcementSearch, setAnnouncementSearch] = useState('');
+
+  // Testimonials states
+  const [testiName, setTestiName] = useState('');
+  const [testiExam, setTestiExam] = useState('');
+  const [testiQuote, setTestiQuote] = useState('');
+  const [testiQuoteHi, setTestiQuoteHi] = useState('');
+  const [testiInitials, setTestiInitials] = useState('');
+  const [testiGradient, setTestiGradient] = useState('from-blue-600 to-cyan-500');
+  const [testiPhotoUrl, setTestiPhotoUrl] = useState('');
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
+  const [isUploadingNotice, setIsUploadingNotice] = useState(false);
+  const [isUploadingCategoryLogo, setIsUploadingCategoryLogo] = useState(false);
+  const [isUploadingAnnouncement, setIsUploadingAnnouncement] = useState(false);
+  const [isSyncingRojgar, setIsSyncingRojgar] = useState(false);
+  const [testiSearch, setTestiSearch] = useState('');
+
+  // User Management state from context
+  const { 
+    currentUser,
+    login,
+    logout,
+    usersList, 
+    theme, 
+    toggleTheme, 
+    noticesList, 
+    addNotice, 
+    editNotice,
+    deleteNotice, 
+    language, 
+    setLanguage,
+    examCatalog,
+    addCategory,
+    editCategory,
+    deleteCategory,
+    addSubCategory,
+    editSubCategory,
+    deleteSubCategory,
+    addSubSubCategory,
+    editSubSubCategory,
+    deleteSubSubCategory,
+    addMockTest,
+    editMockTestTitle,
+    deleteMockTest,
+    reorderCategories,
+    reorderSubCategories,
+    reorderSubSubCategories,
+    reorderMockTests,
+    reportedQuestionsList,
+    deleteReportedQuestion,
+    refreshCatalog,
+    refreshUsersList,
+  } = useAuth();
+
+  useEffect(() => {
+    if (!['ADMIN', 'SUPPORT_TEAM'].includes(currentUser?.role || '') || activeTab === 'support') return;
+    const load = () => fetch('/api/db', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'support-inbox', data: {} }) })
+      .then(r => r.json()).then(j => { if (j.success) setSupportUnread(j.stats.unread); }).catch(() => {});
+    load();
+    const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60 * 1000);
+    return () => clearInterval(t);
+  }, [currentUser?.role, activeTab]); // eslint-disable-line react-hooks/exhaustive-deps
+  const t = TRANSLATIONS[language];
+
+  // Admin Authentication State
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
+
+  const handleAdminLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminLoginError(null);
+
+    const isHardcodedAdmin = adminEmail.trim().toLowerCase() === 'admin@mocktest.com' && adminPassword === 'test@admin123';
+    const targetEmail = isHardcodedAdmin ? 'admin@mocktest.com' : adminEmail.trim().toLowerCase();
+    const targetPassword = isHardcodedAdmin ? 'password123' : adminPassword;
+
+    const res = await login(targetEmail, targetPassword);
+    if (res.success && res.user) {
+      const allowedAdminRoles = ['ADMIN', 'TEST_CREATOR', 'SUPPORT_TEAM', 'NOTICES_MANAGER'];
+      if (allowedAdminRoles.includes(res.user.role)) {
+        showToast('Access authorized successfully!');
+        // Always refresh the exam catalog from DB after admin login
+        await refreshCatalog();
+      } else {
+        setAdminLoginError('Unauthorized access: your role does not have administrative permissions.');
+        logout();
+      }
+    } else {
+      setAdminLoginError(res.error || 'Invalid ID or Password.');
+    }
+  };
+
+  // Who is online now and what they are doing (every 30 s while User management is open)
+  const [livePresence, setLivePresence] = useState<LivePresence[] | null>(null);
+  const [liveAt, setLiveAt] = useState(Date.now());
+
+  // Detail editor states
+
+  // Custom password authorization modal states for profile dossier updates
+
+  // Category management form states
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryNameHi, setNewCategoryNameHi] = useState('');
+  const [newCategoryLogoUrl, setNewCategoryLogoUrl] = useState('');
+  const [newCategoryIsPopular, setNewCategoryIsPopular] = useState(false);
+  const [newCategoryDescription, setNewCategoryDescription] = useState('');
+  const [newCategoryCountText, setNewCategoryCountText] = useState('');
+  const [newSubCategoryParent, setNewSubCategoryParent] = useState('');
+  const [newSubCategoryName, setNewSubCategoryName] = useState('');
+  const [newSubCategoryNameHi, setNewSubCategoryNameHi] = useState('');
+  const [newSubSubCategoryParentCategory, setNewSubSubCategoryParentCategory] = useState('');
+  const [newSubSubCategoryParentSubCategory, setNewSubSubCategoryParentSubCategory] = useState('');
+  const [newSubSubCategoryName, setNewSubSubCategoryName] = useState('');
+  const [newSubSubCategoryNameHi, setNewSubSubCategoryNameHi] = useState('');
+
+  // Category/subcategory/mock edit states
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
+  const [editingCategoryName, setEditingCategoryName] = useState('');
+  const [editingCategoryLogoUrl, setEditingCategoryLogoUrl] = useState('');
+  const [editingCategoryIsPopular, setEditingCategoryIsPopular] = useState(false);
+  const [editingCategoryDescription, setEditingCategoryDescription] = useState('');
+  const [editingCategoryCountText, setEditingCategoryCountText] = useState('');
+  const [editingSubCategoryId, setEditingSubCategoryId] = useState<string | null>(null);
+  const [editingSubCategoryName, setEditingSubCategoryName] = useState('');
+  const [editingSubSubCategoryId, setEditingSubSubCategoryId] = useState<string | null>(null);
+  const [editingSubSubCategoryName, setEditingSubSubCategoryName] = useState('');
+  const [editingMockTestId, setEditingMockTestId] = useState<string | null>(null);
+  const [editingMockTestTitle, setEditingMockTestTitle] = useState('');
+  const [editingMockTestbookTotalUsers, setEditingMockTestbookTotalUsers] = useState(0);
+  const [editingMockTestbookTopperScore, setEditingMockTestbookTopperScore] = useState(0.0);
+  const [editingMockTestbookAverageScore, setEditingMockTestbookAverageScore] = useState(0.0);
+  const [editingMockTestbookCutoffScore, setEditingMockTestbookCutoffScore] = useState(0.0);
+
+  // Redesign Collapsible Open/Closed States
+  const [isCreateCategoryOpen, setIsCreateCategoryOpen] = useState(false);
+  const [isCreateSubCategoryOpen, setIsCreateSubCategoryOpen] = useState(false);
+  const [isCreateSubSubCategoryOpen, setIsCreateSubSubCategoryOpen] = useState(false);
+  const [isCreateNoticeOpen, setIsCreateNoticeOpen] = useState(false);
+  const [isCreateAnnouncementOpen, setIsCreateAnnouncementOpen] = useState(false);
+
+  // Category Search & Filter States
+  const [catFilterSearch, setCatFilterSearch] = useState('');
+  const [catFilterCategory, setCatFilterCategory] = useState('');
+
+  // Sub Category Search & Filter States
+  const [subCatFilterSearch, setSubCatFilterSearch] = useState('');
+  const [subCatFilterCategory, setSubCatFilterCategory] = useState('');
+  const [subCatFilterSubCategory, setSubCatFilterSubCategory] = useState('');
+
+  // Sub Sub Category Search & Filter States
+  const [subSubCatFilterSearch, setSubSubCatFilterSearch] = useState('');
+  const [subSubCatFilterCategory, setSubSubCatFilterCategory] = useState('');
+  const [subSubCatFilterSubCategory, setSubSubCatFilterSubCategory] = useState('');
+  const [subSubCatFilterSubSubCategory, setSubSubCatFilterSubSubCategory] = useState('');
+
+  // Mock test management form states
+  const [newMockTestbookTotalUsers, setNewMockTestbookTotalUsers] = useState(0);
+  const [newMockTestbookTopperScore, setNewMockTestbookTopperScore] = useState(0.0);
+  const [newMockTestbookAverageScore, setNewMockTestbookAverageScore] = useState(0.0);
+  const [newMockTestbookCutoffScore, setNewMockTestbookCutoffScore] = useState(0.0);
+  const [newMockCategoryParent, setNewMockCategoryParent] = useState('');
+  const [newMockSubCategoryParent, setNewMockSubCategoryParent] = useState('');
+  const [newMockSubSubCategoryParent, setNewMockSubSubCategoryParent] = useState('');
+  const [newMockTitle, setNewMockTitle] = useState('');
+  const [newMockQsCount, setNewMockQsCount] = useState(100);
+  const [newMockDuration, setNewMockDuration] = useState(60);
+  const [newMockMaxMarks, setNewMockMaxMarks] = useState(200);
+  const [newMockRequiredTier, setNewMockRequiredTier] = useState<'None' | 'Testbook Pass' | 'Testbook Pass Pro'>('None');
+  const [newMockHasSectionalTiming, setNewMockHasSectionalTiming] = useState(false);
+  const [newMockSectionalTimingsStr, setNewMockSectionalTimingsStr] = useState(''); // comma-separated minutes
+  const [newMockPositiveMarks, setNewMockPositiveMarks] = useState(2.0);
+  const [newMockNegativeMarks, setNewMockNegativeMarks] = useState(0.5);
+  const [editingMockPositiveMarks, setEditingMockPositiveMarks] = useState(2.0);
+  const [editingMockNegativeMarks, setEditingMockNegativeMarks] = useState(0.5);
+  
+  // Announcement / Notice editing state
+  const [editingAnnouncement, setEditingAnnouncement] = useState<Notice | null>(null);
+  const [editAnnTitle, setEditAnnTitle] = useState('');
+  const [editAnnTitleHi, setEditAnnTitleHi] = useState('');
+  const [editAnnType, setEditAnnType] = useState('');
+  const [editAnnCategory, setEditAnnCategory] = useState<Notice['category']>('announcement');
+  const [editAnnDate, setEditAnnDate] = useState('');
+  const [editAnnUrl, setEditAnnUrl] = useState('');
+  const [editAnnImageUrl, setEditAnnImageUrl] = useState('');
+  const [isUploadingEditAnnBanner, setIsUploadingEditAnnBanner] = useState(false);
+
+  const handleOpenEditAnnouncement = (ann: Notice) => {
+    setEditingAnnouncement(ann);
+    setEditAnnTitle(ann.title || '');
+    setEditAnnTitleHi(ann.titleHi || '');
+    setEditAnnType(ann.type || 'PROMOTION');
+    setEditAnnCategory(ann.category || 'announcement');
+    setEditAnnDate(ann.publishDate || ann.date || '');
+    setEditAnnUrl(ann.url || '');
+    setEditAnnImageUrl(ann.imageUrl || '');
+  };
+  
+  // Set default tab based on user role ONCE on initial mount/login (prevents page from jumping tabs on state updates)
+  useEffect(() => {
+    if (currentUser && !tabInitializedRef.current) {
+      tabInitializedRef.current = true;
+      if (currentUser.role === 'TEST_CREATOR') {
+        setActiveTab('upload');
+      } else if (currentUser.role === 'SUPPORT_TEAM') {
+        setActiveTab('support');
+      } else if (currentUser.role === 'NOTICES_MANAGER') {
+        setActiveTab('notices');
+      } else {
+        setActiveTab('analytics');
+      }
+    }
+  }, [currentUser?.role]);
+
+  const hasTabAccess = (tab: string): boolean => {
+    if (!currentUser) return false;
+    const role = currentUser.role;
+    if (role === 'ADMIN') return true;
+    if (role === 'TEST_CREATOR') {
+      return ['upload', 'categories', 'subcategories', 'subsubcategories', 'mocks', 'typing', 'typing_attempts'].includes(tab);
+    }
+    if (role === 'SUPPORT_TEAM') {
+      return ['support', 'suggestions', 'inquiries', 'feedback', 'contact_links', 'locker'].includes(tab);
+    }
+    if (role === 'NOTICES_MANAGER') {
+      return ['notices', 'notice_details', 'announcements', 'testimonials'].includes(tab);
+    }
+    return false;
+  };
+
+  // Suggestion Box state & API handlers
+  const [suggestionsList, setSuggestionsList] = useState<any[]>([]);
+  const [suggestionStatusFilter, setSuggestionStatusFilter] = useState<'ALL' | 'PENDING' | 'REVIEWED' | 'RESOLVED'>('ALL');
+  const [suggestionCategoryFilter, setSuggestionCategoryFilter] = useState<string>('ALL');
+  const [suggestionSearch, setSuggestionSearch] = useState<string>('');
+  const [suggestionReplyingId, setSuggestionReplyingId] = useState<string | null>(null);
+  const [suggestionReplyText, setSuggestionReplyText] = useState<string>('');
+
+  const fetchSuggestions = async () => {
+    try {
+      const res = await fetch('/api/db', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'get-suggestions' }),
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.suggestions)) {
+        setSuggestionsList(data.suggestions);
+      }
+    } catch (err) {
+      console.error('Error fetching suggestions:', err);
+    }
+  };
+
+  useEffect(() => {
+    if (currentUser) {
+      fetchSuggestions();
+    }
+  }, [currentUser]);
+
+  const handleUpdateSuggestionStatus = async (id: string, status: string, adminReply?: string) => {
+    try {
+      const res = await fetch('/api/db', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update-suggestion-status',
+          data: { id, status, adminReply }
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast(`Suggestion updated successfully`);
+        fetchSuggestions();
+        setSuggestionReplyingId(null);
+        setSuggestionReplyText('');
+      } else {
+        showToast(`Failed: ${data.error}`);
+      }
+    } catch (err) {
+      showToast('Error updating suggestion');
+    }
+  };
+
+  const handleDeleteSuggestion = async (id: string) => {
+    if (!confirm('Are you sure you want to delete this suggestion?')) return;
+    try {
+      const res = await fetch('/api/db', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'delete-suggestion',
+          data: { id }
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast('Suggestion deleted');
+        fetchSuggestions();
+      } else {
+        showToast(`Failed: ${data.error}`);
+      }
+    } catch (err) {
+      showToast('Error deleting suggestion');
+    }
+  };
+
+  // Toast & Modal confirmation states
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const getCustomQuestionsCount = (testId: string) => {
+    for (const cat of examCatalog) {
+      for (const sub of cat.subCategories) {
+        for (const subSub of (sub.subSubCategories || [])) {
+          const found = subSub.tests.find(t => t.id === testId);
+          if (found) {
+            return (found as any).customQuestionsCount || 0;
+          }
+        }
+      }
+    }
+    return 0;
+  };
+
+  const getExamSubCategoryName = (testId?: string): string | null => {
+    if (!testId || !examCatalog) return null;
+    for (const cat of examCatalog) {
+      for (const sub of (cat.subCategories || [])) {
+        for (const subSub of (sub.subSubCategories || [])) {
+          if ((subSub.tests || []).some((t: any) => t.id === testId)) {
+            return sub.name;
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'users' || currentUser?.role !== 'ADMIN') return;
+    let alive = true;
+    const load = () => fetch('/api/db', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'admin-presence', data: {} }) })
+      .then(r => r.json()).then(j => { if (alive && j.success) { setLivePresence(j.online || []); setLiveAt(Date.now()); } }).catch(() => {});
+    load();
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 30 * 1000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [activeTab, currentUser?.role]);
+
+  const showToast = (message: string) => {
+    setToastMessage(message);
+    setTimeout(() => {
+      setToastMessage(null);
+    }, 3000);
+  };
+
+  useEffect(() => {
+    const fetchExistingQuestions = async () => {
+      if (!selectedUploadTestId) {
+        setFormQuestionsList([]);
+        setParsedQuestions([]);
+        setJsonInput('');
+        setEditingQuestionIndex(null);
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/db', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'get-custom-questions',
+            data: { testId: selectedUploadTestId }
+          })
+        });
+        const data = await res.json();
+        if (data.success && data.questions && Array.isArray(data.questions) && data.questions.length > 0) {
+          setFormQuestionsList(data.questions);
+          setParsedQuestions(data.questions);
+          setJsonInput(JSON.stringify(data.questions, null, 2));
+          setPreviewQuestionIndex(0);
+          setEditingQuestionIndex(null);
+          showToast(`Loaded ${data.questions.length} existing question(s) from this mock test.`);
+        } else {
+          // No questions found
+          setFormQuestionsList([]);
+          setParsedQuestions([]);
+          setJsonInput('[]');
+          setPreviewQuestionIndex(0);
+          setEditingQuestionIndex(null);
+        }
+      } catch (e) {
+        console.error("Failed to fetch questions:", e);
+        showToast("Error loading existing mock test questions.");
+      }
+    };
+
+    fetchExistingQuestions();
+  }, [selectedUploadTestId]);
+
+  const handleBulkUploadSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setUploadStatus(null);
+
+    if (!selectedUploadTestId) {
+      setUploadStatus({ type: 'error', message: 'Please select a mock test to verify questions for.' });
+      return;
+    }
+
+    if (!jsonInput.trim()) {
+      setUploadStatus({ type: 'error', message: 'Input cannot be empty.' });
+      return;
+    }
+
+    try {
+      const parsedData = JSON.parse(jsonInput);
+
+      const getLangText = (val: any, lang: 'en' | 'hi'): string => {
+        if (!val) return "";
+        if (typeof val === 'string' || typeof val === 'number') return String(val).trim();
+        if (typeof val === 'object') {
+          if (lang === 'en') return (val.en || val.hi || val.textEn || val.text || "").toString().trim();
+          if (lang === 'hi') return (val.hi || val.en || val.textHi || val.text || "").toString().trim();
+        }
+        return "";
+      };
+
+      const getOptionsArray = (q: any, lang: 'en' | 'hi'): string[] => {
+        const rawList = (lang === 'en' ? (q.optionsEn || q.options || q.optionsHi) : (q.optionsHi || q.options || q.optionsEn));
+        if (Array.isArray(rawList) && rawList.length >= 2) {
+          return rawList.map((o: any) => getLangText(o, lang)).filter(Boolean);
+        }
+        if (q.option1 || q.opt1) {
+          const list = [q.option1 || q.opt1, q.option2 || q.opt2, q.option3 || q.opt3, q.option4 || q.opt4, q.option5].filter(Boolean);
+          return list.map((o: any) => getLangText(o, lang)).filter(Boolean);
+        }
+        return [];
+      };
+
+      const questionsArray = (Array.isArray(parsedData) ? parsedData : [parsedData]).map((q: any, idx: number) => {
+        const textEn = getLangText(q.textEn || q.questionText || q.question || q.text || q.question_text, 'en') || `Question #${idx + 1}`;
+        const textHi = getLangText(q.textHi || q.questionText || q.question || q.text || q.question_text, 'hi') || textEn;
+
+        let optionsEn = getOptionsArray(q, 'en');
+        if (optionsEn.length < 2) optionsEn = ["Option A", "Option B", "Option C", "Option D"];
+
+        let optionsHi = getOptionsArray(q, 'hi');
+        if (optionsHi.length < 2) optionsHi = optionsEn;
+
+        let correctIndex = 0;
+        const rawCorrect = q.correctIndex ?? q.correctOption ?? q.correctAnswer ?? q.answer ?? q.correct_option ?? q.correct_answer;
+
+        if (typeof rawCorrect === 'number') {
+          if (rawCorrect >= optionsEn.length) {
+            correctIndex = Math.max(0, rawCorrect - 1);
+          } else if (rawCorrect < 0) {
+            correctIndex = 0;
+          } else {
+            correctIndex = rawCorrect;
+          }
+        } else if (rawCorrect !== undefined && rawCorrect !== null) {
+          const str = String(rawCorrect).trim().toUpperCase();
+          if (str === 'A' || str === '1' || str === 'OPT1' || str === 'OPTION 1' || str === 'OPTION A') correctIndex = 0;
+          else if (str === 'B' || str === '2' || str === 'OPT2' || str === 'OPTION 2' || str === 'OPTION B') correctIndex = 1;
+          else if (str === 'C' || str === '3' || str === 'OPT3' || str === 'OPTION 3' || str === 'OPTION C') correctIndex = 2;
+          else if (str === 'D' || str === '4' || str === 'OPT4' || str === 'OPTION 4' || str === 'OPTION D') correctIndex = 3;
+          else {
+            const matchIdx = optionsEn.findIndex(o => o.toUpperCase() === str);
+            if (matchIdx !== -1) correctIndex = matchIdx;
+          }
+        }
+        if (correctIndex < 0 || correctIndex >= optionsEn.length) correctIndex = 0;
+
+        const explanationEn = getLangText(q.explanationEn || q.explanation || q.solution || q.answer_explanation || q.sol, 'en');
+        const explanationHi = getLangText(q.explanationHi || q.explanation || q.solution || q.answer_explanation || q.sol, 'hi') || explanationEn;
+
+        const sectionName = getLangText(q.section || q.sectionName || q.subject, 'en') || 'General Studies';
+
+        return {
+          id: String(q.id || 'q_' + Math.random().toString(36).substring(2, 11)),
+          textEn,
+          textHi,
+          optionsEn,
+          optionsHi,
+          correctIndex,
+          explanationEn,
+          explanationHi,
+          section: sectionName
+        };
+      });
+
+      setParsedQuestions(questionsArray);
+      setFormQuestionsList(questionsArray);
+      setJsonInput(JSON.stringify(questionsArray, null, 2));
+      setPreviewQuestionIndex(0);
+      setUploadStatus({
+        type: 'success',
+        message: `Successfully verified and loaded ${questionsArray.length} questions into Live Preview!`
+      });
+    } catch (err: any) {
+      setUploadStatus({
+        type: 'error',
+        message: err.message || 'Malformed JSON content. Please structure questions schema matching database model.'
+      });
+      setParsedQuestions([]);
+    }
+  };
+
+  const handleConfirmIngestCustomQuestions = async (metaPayload?: any) => {
+    if (!selectedUploadTestId) {
+      showToast('Error: No target mock test selected.');
+      return;
+    }
+    if (parsedQuestions.length === 0) {
+      showToast('Error: No verified questions to save.');
+      return;
+    }
+    try {
+      const questionsToSave = (metaPayload && Array.isArray(metaPayload.questions) && metaPayload.questions.length > 0)
+        ? metaPayload.questions
+        : parsedQuestions;
+
+      const payloadData = {
+        testId: selectedUploadTestId,
+        title: metaPayload?.title || selectedUploadTestId,
+        sessionId: currentUser?.currentSessionId,
+        ...(metaPayload || {}),
+        questions: questionsToSave,
+      };
+
+      const res = await fetch('/api/db', {
+        method: 'POST',
+        headers: { 
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          action: 'save-custom-questions',
+          data: payloadData
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast(`Successfully saved ${parsedQuestions.length} questions & test metadata to database!`);
+        setUploadStatus({
+          type: 'success',
+          message: `Custom question paper of ${parsedQuestions.length} question(s) and test metadata successfully uploaded and saved in database & Tigris S3!`
+        });
+        refreshCatalog();
+      } else {
+        showToast('Error: ' + (data.error || 'Failed to save questions to database.'));
+      }
+    } catch (e: any) {
+      showToast('Error saving questions: ' + (e?.message || 'Network error'));
+    }
+  };
+
+  // Sample JSON Template
+  const loadTemplate = () => {
+    const template = [
+      {
+        textEn: "What is the unit of electric current?",
+        textHi: "विद्युत धारा की इकाई क्या है?",
+        optionsEn: ["Ampere", "Volt", "Ohm", "Watt"],
+        optionsHi: ["ऐम्पियर", "वोल्ट", "ओम", "वाट"],
+        correctIndex: 0,
+        explanationEn: "Ampere is the base unit of electric current.",
+        explanationHi: "ऐम्पियर विद्युत धारा की मूल इकाई है।",
+        section: "General Studies",
+        positiveMarks: 2.0,
+        negativeMarks: 0.5
+      },
+      {
+        textEn: "Special High-Weightage Case Study Question: What is Faraday's Law of Induction?",
+        textHi: "विशेष उच्च-अंक मामला अध्ययन प्रश्न: फैराडे का प्रेरण नियम क्या है?",
+        optionsEn: ["EMF is proportional to rate of change of magnetic flux", "EMF is independent of flux", "Voltage is constant", "Current is zero"],
+        optionsHi: ["ईएमएफ चुंबकीय प्रवाह में परिवर्तन की दर के समानुपाती होता है", "ईएमएफ प्रवाह से स्वतंत्र है", "वोल्टेज स्थिर है", "धारा शून्य है"],
+        correctIndex: 0,
+        explanationEn: "Faraday's law states that induced EMF is equal to negative rate of change of magnetic flux.",
+        explanationHi: "फैराडे का नियम कहता है कि प्रेरित ईएमएफ चुंबकीय प्रवाह में परिवर्तन की नकारात्मक दर के बराबर होता है।",
+        section: "Physics / General Studies",
+        positiveMarks: 4.0,
+        negativeMarks: 1.0
+      }
+    ];
+    setJsonInput(JSON.stringify(template, null, 2));
+  };
+
+  const handleAddFormQuestion = (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!formTextEn.trim() || !formTextHi.trim()) {
+      showToast("Question text is required in both English and Hindi");
+      return;
+    }
+
+    const numerical = formAnswerType === 'numerical';
+    if (numerical && !isValidAnswerKey(formAnswerValue)) {
+      showToast("Enter the correct answer as a number (like 12 or -3.5), a range (like 2.4-2.6) or alternatives (like 1|-1)");
+      return;
+    }
+
+    if (!numerical && (!opt1En.trim() || !opt1Hi.trim() || !opt2En.trim() || !opt2Hi.trim())) {
+      showToast("First 2 options are required in both English and Hindi");
+      return;
+    }
+
+    const optionsEn = [opt1En.trim(), opt2En.trim()];
+    const optionsHi = [opt1Hi.trim(), opt2Hi.trim()];
+
+    if (opt3En.trim() || opt3Hi.trim()) {
+      optionsEn.push(opt3En.trim() || "Option 3");
+      optionsHi.push(opt3Hi.trim() || "विकल्प 3");
+    }
+    if (opt4En.trim() || opt4Hi.trim()) {
+      optionsEn.push(opt4En.trim() || "Option 4");
+      optionsHi.push(opt4Hi.trim() || "विकल्प 4");
+    }
+    if (opt5En.trim() || opt5Hi.trim()) {
+      optionsEn.push(opt5En.trim() || "Option 5");
+      optionsHi.push(opt5Hi.trim() || "विकल्प 5");
+    }
+
+    if (!numerical && formCorrectIndex >= optionsEn.length) {
+      showToast(`Correct option index is out of bounds (max: ${optionsEn.length})`);
+      return;
+    }
+
+    const sectionToSave = selectedSection === 'create_new' ? customSectionName.trim() : selectedSection;
+    if (!sectionToSave) {
+      showToast("Please specify a section name");
+      return;
+    }
+
+    const newQ = {
+      id: editingQuestionIndex !== null && formQuestionsList[editingQuestionIndex]?.id
+        ? formQuestionsList[editingQuestionIndex].id
+        : 'q_' + Math.random().toString(36).substring(2, 11) + Math.random().toString(36).substring(2, 6),
+      textEn: formTextEn.trim(),
+      textHi: formTextHi.trim(),
+      ...(numerical
+        ? { questionType: 'numerical', answerValue: formAnswerValue.trim(), optionsEn: [], optionsHi: [], correctIndex: 0 }
+        : { optionsEn, optionsHi, correctIndex: Number(formCorrectIndex) }),
+      explanationEn: formExplanationEn.trim() || undefined,
+      explanationHi: formExplanationHi.trim() || undefined,
+      section: sectionToSave,
+      positiveMarks: formPositiveMarks.trim() !== '' ? Number(formPositiveMarks) : undefined,
+      negativeMarks: formNegativeMarks.trim() !== '' ? Number(formNegativeMarks) : undefined,
+    };
+
+    let updatedList;
+    if (editingQuestionIndex !== null) {
+      updatedList = [...formQuestionsList];
+      updatedList[editingQuestionIndex] = newQ;
+      setEditingQuestionIndex(null);
+      showToast("Question updated in list!");
+    } else {
+      updatedList = [...formQuestionsList, newQ];
+      showToast("Question added to preview list!");
+    }
+
+    setFormQuestionsList(updatedList);
+    setJsonInput(JSON.stringify(updatedList, null, 2));
+    setParsedQuestions(updatedList);
+    setPreviewQuestionIndex(editingQuestionIndex !== null ? editingQuestionIndex : updatedList.length - 1);
+
+    // Clear form inputs
+    setFormTextEn('');
+    setFormTextHi('');
+    setOpt1En('');
+    setOpt1Hi('');
+    setOpt2En('');
+    setOpt2Hi('');
+    setOpt3En('');
+    setOpt3Hi('');
+    setOpt4En('');
+    setOpt4Hi('');
+    setOpt5En('');
+    setOpt5Hi('');
+    setFormCorrectIndex(0);
+    setFormAnswerValue('');
+    setFormExplanationEn('');
+    setFormExplanationHi('');
+    setFormPositiveMarks('');
+    setFormNegativeMarks('');
+    setSelectedSection(sectionToSave);
+    setCustomSectionName('');
+  };
+
+  const handleClearFormQuestions = () => {
+    if (window.confirm("Are you sure you want to clear all questions built so far?")) {
+      setFormQuestionsList([]);
+      setJsonInput('[]');
+      setParsedQuestions([]);
+      setPreviewQuestionIndex(0);
+      showToast("Questions list cleared.");
+    }
+  };
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsUploadingPhoto(true);
+    const formData = new FormData();
+    formData.append("file", file);
+
+    try {
+      const res = await fetch("/api/upload", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (data.success) {
+        setTestiPhotoUrl(data.url);
+        showToast("Topper photo uploaded to Tigris successfully!");
+      } else {
+        showToast(`Upload failed: ${data.error || "Unknown error"}`);
+      }
+    } catch (err) {
+      console.error("Photo upload error:", err);
+      showToast("Upload failed due to connection error.");
+    } finally {
+      setIsUploadingPhoto(false);
+    }
+  };
+
+  const uploadFileToTigrisDirect = async (file: File): Promise<string | null> => {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    try {
+      const res = await fetch("/api/upload", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (data.success) {
+        return data.url;
+      } else {
+        showToast(`Upload failed: ${data.error || "Unknown error"}`);
+        return null;
+      }
+    } catch (err) {
+      console.error("Direct S3 upload error:", err);
+      showToast("Upload failed due to connection error.");
+      return null;
+    }
+  };
+
+  const handleAddTestimonialSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!testiName || !testiExam || !testiQuote) {
+      alert("Name, Exam details, and Quote are required!");
+      return;
+    }
+
+    const initialsVal = testiInitials.trim() || testiName.slice(0, 2).toUpperCase();
+    
+    addNotice(
+      testiName.trim(),
+      testiQuote.trim(),
+      'testimonial',
+      testiExam.trim(),
+      testiGradient,
+      initialsVal,
+      testiPhotoUrl || undefined,
+      testiQuoteHi.trim() || undefined
+    );
+
+    setTestiName('');
+    setTestiExam('');
+    setTestiQuote('');
+    setTestiQuoteHi('');
+    setTestiInitials('');
+    setTestiGradient('from-blue-600 to-cyan-500');
+    setTestiPhotoUrl('');
+    showToast("Testimonial created successfully!");
+  };
+
+  const handleSyncRojgarNotices = async () => {
+    setIsSyncingRojgar(true);
+    showToast(language === 'hi' ? 'लाइव सूचनाएं सिंक हो रही हैं...' : 'Syncing live notices...');
+    try {
+      const res = await fetch('/api/cron/sync', { method: 'POST' });
+      const data = await res.json();
+      if (data.success) {
+        showToast(data.message || `Sync completed! Added ${data.imported?.length || 0} new notices.`);
+        setTimeout(() => {
+          window.location.reload();
+        }, 1200);
+      } else {
+        showToast('Sync Error: ' + (data.error || 'Failed to sync'));
+      }
+    } catch (err: any) {
+      showToast('Failed to trigger sync: ' + (err?.message || 'Network error'));
+    } finally {
+      setIsSyncingRojgar(false);
+    }
+  };
+
+  const allowedAdminRoles = ['ADMIN', 'TEST_CREATOR', 'SUPPORT_TEAM', 'NOTICES_MANAGER'];
+  const hasAdminAccess = currentUser && allowedAdminRoles.includes(currentUser.role);
+
+  if (!hasAdminAccess) {
+    return (
+      <div className="min-h-screen flex flex-col bg-[#f5f7fa] dark:bg-slate-950 font-sans text-slate-800 dark:text-slate-100">
+        <header className="h-14 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between">
+          <Link href="/" className="flex items-center gap-2 px-2 py-1 -ml-2 rounded-md hover:bg-[#eef3f8] dark:hover:bg-slate-800 transition-colors">
+            <span className="bg-[#E6F4FE] dark:bg-slate-800 rounded-md h-8 w-8 flex items-center justify-center border border-blue-200 dark:border-slate-700">
+              <Database className="h-4 w-4 text-[#1e4e79] dark:text-blue-400" />
+            </span>
+            <span className="font-bold text-sm text-slate-900 dark:text-white">{t.logoTitle}</span>
+            <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 ring-1 ring-inset ring-slate-500/20">Admin</span>
+          </Link>
+          <Link href="/" className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-sm text-slate-600 dark:text-slate-300 hover:bg-[#eef3f8] hover:text-[#1e4e79] dark:hover:bg-slate-800 dark:hover:text-white transition-colors">
+            <ArrowLeft className="h-4 w-4" /> {t.backToHome}
+          </Link>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center p-4 py-12">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
+            <div className="px-6 py-5 border-b border-slate-200 dark:border-slate-800">
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Admin sign in</h2>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Sign in with a staff account to open the management panel.</p>
+            </div>
+            <div className="px-6 py-5">
+              {adminLoginError && (
+                <div className="mb-4 flex items-start gap-2.5 rounded-md border border-red-200 dark:border-red-900/60 border-l-4 border-l-[#b02a37] bg-red-50 dark:bg-red-950/30 px-4 py-3 text-sm text-red-800 dark:text-red-300">
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{adminLoginError}</span>
+                </div>
+              )}
+              <form onSubmit={handleAdminLoginSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">Admin email</label>
+                  <input
+                    type="email"
+                    required
+                    value={adminEmail}
+                    onChange={(e) => setAdminEmail(e.target.value)}
+                    placeholder="admin@mocktest.com"
+                    autoComplete="username"
+                    className="w-full h-10 px-3 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#1e4e79] focus:ring-2 focus:ring-[#1e4e79]/15"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">Password</label>
+                  <input
+                    type="password"
+                    required
+                    value={adminPassword}
+                    onChange={(e) => setAdminPassword(e.target.value)}
+                    placeholder="••••••••"
+                    autoComplete="current-password"
+                    className="w-full h-10 px-3 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#1e4e79] focus:ring-2 focus:ring-[#1e4e79]/15"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full h-10 inline-flex items-center justify-center rounded-md bg-[#1e4e79] hover:bg-[#163c5e] text-white text-sm font-medium transition-colors cursor-pointer"
+                >
+                  Sign in
+                </button>
+              </form>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  type AdminTab = typeof activeTab;
+  const pendingSuggestions = suggestionsList.filter(s => s.status === 'PENDING').length;
+  const NAV_GROUPS: Array<{ title: string; items: Array<{ id: AdminTab; label: string; icon: React.ElementType; show: boolean; badge?: React.ReactNode }> }> = [
+    {
+      title: language === 'hi' ? 'अवलोकन' : 'Overview',
+      items: [
+        { id: 'analytics', label: language === 'hi' ? 'छात्र प्रदर्शन' : 'Student performance', icon: BarChart2, show: hasTabAccess('analytics') },
+        { id: 'attempts', label: language === 'hi' ? 'टेस्ट प्रयास लॉग' : 'Test attempt logs', icon: TrendingUp, show: hasTabAccess('attempts') },
+        { id: 'integrity', label: language === 'hi' ? 'परीक्षा ईमानदारी जांच' : 'Integrity review', icon: ShieldAlert, show: hasTabAccess('integrity') },
+        { id: 'platforms', label: language === 'hi' ? 'प्लेटफ़ॉर्म (वेबसाइट / ऐप)' : 'Platforms', icon: MonitorSmartphone, show: hasTabAccess('platforms') },
+        { id: 'typing_attempts', label: language === 'hi' ? 'टाइपिंग प्रयास लॉग' : 'Typing attempt logs', icon: BarChart2, show: hasTabAccess('typing_attempts') },
+        { id: 'dbmonitor', label: language === 'hi' ? 'डेटाबेस मॉनिटर' : 'Database monitor', icon: Database, show: hasTabAccess('dbmonitor') },
+      ],
+    },
+    {
+      title: language === 'hi' ? 'टेस्ट सामग्री' : 'Test content',
+      items: [
+        { id: 'categories', label: language === 'hi' ? 'परीक्षा श्रेणियां' : 'Exam categories', icon: FolderPlus, show: hasTabAccess('categories') },
+        { id: 'subcategories', label: language === 'hi' ? 'उप-श्रेणियां' : 'Sub categories', icon: Layers, show: hasTabAccess('subcategories') },
+        { id: 'subsubcategories', label: language === 'hi' ? 'उप-उप-श्रेणियां' : 'Sub-sub categories', icon: FileText, show: hasTabAccess('subsubcategories') },
+        { id: 'mocks', label: language === 'hi' ? 'मॉक टेस्ट' : 'Mock tests', icon: PlusCircle, show: hasTabAccess('mocks') },
+        { id: 'upload', label: language === 'hi' ? 'बल्क प्रश्न आयात' : 'Bulk question importer', icon: Upload, show: hasTabAccess('upload') },
+        { id: 'typing', label: language === 'hi' ? 'टाइपिंग टेस्ट' : 'Typing tests', icon: Keyboard, show: hasTabAccess('typing') },
+        { id: 'vocab', label: language === 'hi' ? 'शब्दावली' : 'Vocabulary', icon: BookOpen, show: true },
+      ],
+    },
+    {
+      title: language === 'hi' ? 'सूचनाएं और वेबसाइट' : 'Notices & website',
+      items: [
+        { id: 'notices', label: language === 'hi' ? 'लाइव सूचनाएं' : 'Live notices', icon: Bell, show: hasTabAccess('notices') },
+        { id: 'notice_details', label: language === 'hi' ? 'सूचना विवरण संपादक' : 'Notice details editor', icon: Layers, show: hasTabAccess('notices') },
+        { id: 'announcements', label: language === 'hi' ? 'घोषणाएं' : 'Announcements', icon: Megaphone, show: hasTabAccess('announcements') },
+        { id: 'testimonials', label: language === 'hi' ? 'टॉपर प्रशंसापत्र' : 'Topper testimonials', icon: Award, show: hasTabAccess('testimonials') },
+        { id: 'contact_links', label: language === 'hi' ? 'संपर्क लिंक' : 'Contact links', icon: Share2, show: hasTabAccess('contact_links') },
+      ],
+    },
+    {
+      title: language === 'hi' ? 'उपयोगकर्ता और सहायता' : 'Users & support',
+      items: [
+        { id: 'users', label: language === 'hi' ? 'उपयोगकर्ता प्रबंधन' : 'User management', icon: Users, show: hasTabAccess('users') },
+        { id: 'locker', label: language === 'hi' ? 'दस्तावेज़ लॉकर' : 'Document locker', icon: FolderLock, show: hasTabAccess('locker') },
+        { id: 'support', label: language === 'hi' ? 'सपोर्ट टीम' : 'Support helpdesk', icon: MessageSquare, show: hasTabAccess('support'), badge: supportUnread > 0 ? supportUnread : null },
+        { id: 'inquiries', label: language === 'hi' ? 'संपर्क पूछताछ' : 'Contact inquiries', icon: Inbox, show: hasTabAccess('inquiries'), badge: pendingInquiriesCount > 0 ? pendingInquiriesCount : null },
+        { id: 'reports', label: language === 'hi' ? 'रिपोर्ट किए गए प्रश्न' : 'Reported questions', icon: AlertCircle, show: hasTabAccess('reports') },
+        { id: 'feedback', label: language === 'hi' ? 'उपयोगकर्ता प्रतिक्रिया' : 'User feedback', icon: MessageCircle, show: hasTabAccess('feedback') },
+        { id: 'suggestions', label: language === 'hi' ? 'सुझाव पेटिका' : 'Suggestion box', icon: Lightbulb, show: hasTabAccess('suggestions'), badge: pendingSuggestions > 0 ? pendingSuggestions : null },
+      ],
+    },
+  ];
+
+  const activeSectionTitle = NAV_GROUPS.flatMap(g => g.items).find(item => item.id === activeTab)?.label || (language === 'hi' ? 'एडमिन पैनल' : 'Admin panel');
+
+  return (
+    <div className="flex flex-col h-screen bg-[#f5f7fa] dark:bg-slate-950 font-sans text-slate-800 dark:text-slate-100 overflow-hidden">
+
+      {/* TOP BAR */}
+      <header className="h-14 shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 flex items-center justify-between gap-3 z-30">
+        <div className="flex items-center gap-2 min-w-0">
+          {isMounted && isMobile && (
+            <button
+              onClick={() => setMobileSidebarOpen(true)}
+              className="h-8 w-8 flex items-center justify-center rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-[#eef3f8] hover:text-[#1e4e79] dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              aria-label="Open navigation"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+          )}
+          <Link href="/" className="flex items-center gap-2 px-2 py-1 rounded-md hover:bg-[#eef3f8] dark:hover:bg-slate-800 transition-colors shrink-0" title={t.backToHome}>
+            <span className="bg-[#E6F4FE] dark:bg-slate-800 rounded-md h-8 w-8 flex items-center justify-center border border-blue-200 dark:border-slate-700">
+              <Database className="h-4 w-4 text-[#1e4e79] dark:text-blue-400" />
+            </span>
+            <span className="hidden sm:block font-bold text-sm text-slate-900 dark:text-white">{t.logoTitle}</span>
+            <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-[#eef3f8] dark:bg-slate-800 text-[#1e4e79] dark:text-blue-300">Admin</span>
+          </Link>
+          <span className="hidden md:block h-5 w-px bg-slate-200 dark:bg-slate-800 mx-1" />
+          <h1 className="hidden md:block text-sm font-medium text-slate-700 dark:text-slate-200 truncate">{activeSectionTitle}</h1>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="hidden lg:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs text-slate-600 dark:text-slate-300 bg-[#eaf6ec] dark:bg-green-950/40 ring-1 ring-inset ring-green-600/20">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#1e7e34]" />
+            {language === 'hi' ? 'सर्वर ऑनलाइन' : 'API online'}
+          </span>
+          <Link href="/" className="hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-sm text-slate-600 dark:text-slate-300 hover:bg-[#eef3f8] hover:text-[#1e4e79] dark:hover:bg-slate-800 dark:hover:text-white transition-colors">
+            <Globe className="h-4 w-4" /> {language === 'hi' ? 'वेबसाइट' : 'View website'}
+          </Link>
+          <select
+            value={language}
+            onChange={(e) => setLanguage(e.target.value as 'en' | 'hi')}
+            className="h-8 px-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-300 outline-none cursor-pointer hover:bg-[#eef3f8] dark:hover:bg-slate-800 transition-colors"
+            aria-label="Language"
+          >
+            <option value="en">English</option>
+            <option value="hi">हिन्दी</option>
+          </select>
+          <button
+            onClick={toggleTheme}
+            className="h-8 w-8 flex items-center justify-center rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-[#eef3f8] hover:text-[#1e4e79] dark:hover:bg-slate-800 dark:hover:text-white transition-colors cursor-pointer"
+            title={theme === 'light' ? t.themeDark : t.themeLight}
+            aria-label="Toggle theme"
+          >
+            {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+          </button>
+        </div>
+      </header>
+
+      <div className="flex-1 flex min-h-0 relative">
+        {/* SIDEBAR BACKDROP ON MOBILE */}
+        {isMounted && isMobile && mobileSidebarOpen && (
+          <div onClick={() => setMobileSidebarOpen(false)} className="fixed inset-0 bg-slate-900/50 z-40" />
+        )}
+
+        {/* SIDEBAR NAVIGATION */}
+        <aside className={`
+          ${isMounted && isMobile
+            ? `fixed inset-y-0 left-0 z-50 w-72 shadow-xl transition-transform duration-300 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`
+            : 'w-64 xl:w-72 border-r border-slate-200 dark:border-slate-800'}
+          bg-[#f5f7fa] dark:bg-slate-950 flex flex-col h-full shrink-0
+        `}>
+          {isMounted && isMobile && (
+            <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <span className="text-sm font-semibold text-slate-900 dark:text-white">{language === 'hi' ? 'एडमिन मेन्यू' : 'Admin menu'}</span>
+              <button onClick={() => setMobileSidebarOpen(false)} className="h-8 w-8 flex items-center justify-center rounded-md text-slate-500 hover:bg-[#eef3f8] dark:hover:bg-slate-800 cursor-pointer" aria-label="Close navigation">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+          <nav className="flex-1 overflow-y-auto min-h-0 p-3 space-y-5 no-scrollbar">
+            {NAV_GROUPS.map(group => {
+              const items = group.items.filter(item => item.show);
+              if (items.length === 0) return null;
+              return (
+                <div key={group.title}>
+                  <p className="px-1 pb-2 text-xs font-semibold text-slate-600 dark:text-slate-400">{group.title}</p>
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden divide-y divide-slate-200 dark:divide-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.05)]">
+                    {items.map(item => {
+                      const Icon = item.icon;
+                      const isActive = activeTab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          onClick={() => selectTab(item.id)}
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-[#eef3f8] dark:bg-slate-800/70 text-[#1e4e79] dark:text-blue-300 font-medium shadow-[inset_3px_0_0_0_#1e4e79]'
+                              : 'text-slate-700 dark:text-slate-300 hover:bg-[#f5f7fa] dark:hover:bg-slate-800/50'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-[#1e4e79] dark:text-blue-300' : 'text-slate-400'}`} />
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          {item.badge ? (
+                            <span className="text-[11px] font-semibold min-w-[20px] h-5 px-1.5 rounded-full bg-[#b02a37] text-white flex items-center justify-center tabular-nums">{item.badge}</span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </nav>
+
+          {/* Refresh */}
+          <div className="p-3 border-t border-slate-200 dark:border-slate-800">
+            <button
+              onClick={async () => {
+                await refreshCatalog();
+                showToast('Catalog refreshed from database!');
+              }}
+              className="w-full h-9 inline-flex items-center justify-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-[#eef3f8] hover:border-[#1e4e79]/40 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <RefreshCw className="h-4 w-4" />
+              {language === 'hi' ? 'डेटा रीफ्रेश करें' : 'Refresh catalog'}
+            </button>
+          </div>
+        </aside>
+
+      {/* MAIN VIEW AREA */}
+      <main className="flex-1 flex flex-col overflow-hidden min-w-0">
+        {/* Section title (mobile) */}
+        <div className="md:hidden px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <h1 className="text-sm font-semibold text-slate-900 dark:text-white truncate">{activeSectionTitle}</h1>
+        </div>
+
+        {/* CONTAINER CONTENT */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+          
+          {/* TAB 1: STUDENT PERFORMANCE METRICS */}
+          {activeTab === 'analytics' && hasTabAccess('analytics') && (
+            <div className="space-y-8">
+              
+              {/* Core Cards KPI Summary */}
+              <div className="grid grid-cols-4 gap-6">
+                
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 rounded-lg flex items-center gap-4">
+                  <div className="p-3 rounded-lg bg-blue-900/30 text-blue-400">
+                    <TrendingUp className="h-6 w-6" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-slate-500">Avg. Percentile Rank</p>
+                    <p className="text-xl font-semibold text-slate-900 dark:text-white">87.2%</p>
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 rounded-lg flex items-center gap-4">
+                  <div className="p-3 rounded-lg bg-green-900/30 text-green-400">
+                    <CheckCircle2 className="h-6 w-6" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-slate-500">Accuracy Score</p>
+                    <p className="text-xl font-semibold text-slate-900 dark:text-white">78.3%</p>
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 rounded-lg flex items-center gap-4">
+                  <div className="p-3 rounded-lg bg-purple-900/30 text-purple-400">
+                    <Users className="h-6 w-6" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-slate-500">Competitors Beat</p>
+                    <p className="text-xl font-semibold text-slate-900 dark:text-white">18.4K</p>
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 rounded-lg flex items-center gap-4">
+                  <div className="p-3 rounded-lg bg-yellow-900/30 text-yellow-400">
+                    <BookOpen className="h-6 w-6" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-slate-500">Mock Tests Taken</p>
+                    <p className="text-xl font-semibold text-slate-900 dark:text-white">48</p>
+                  </div>
+                </div>
+
+              </div>
+
+              {/* Graphic Charts Grid */}
+              <div className="grid grid-cols-2 gap-8">
+                
+                {/* Chart 1: Percentile Tracking */}
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-lg">
+                  <h3 className="font-semibold text-sm text-slate-900 dark:text-white mb-4">Percentile Growth (Student vs. Topper)</h3>
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={percentileData}>
+                        <defs>
+                          <linearGradient id="colorStudent" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4}/>
+                            <stop offset="95%" stopColor="#3b82f6" stopOpacity={0}/>
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid stroke={theme === 'dark' ? '#1e293b' : '#e2e8f0'} strokeDasharray="3 3" />
+                        <XAxis dataKey="testName" stroke="#94a3b8" fontSize={10} />
+                        <YAxis stroke="#94a3b8" fontSize={10} domain={[0, 100]} />
+                        <Tooltip contentStyle={theme === 'dark' ? { backgroundColor: '#0f172a', borderColor: '#1e293b' } : { backgroundColor: '#ffffff', borderColor: '#e2e8f0', color: '#0f172a' }} />
+                        <Legend wrapperStyle={{ fontSize: 10 }} />
+                        <Area type="monotone" dataKey="studentPercentile" name="Student %" stroke="#3b82f6" fillOpacity={1} fill="url(#colorStudent)" />
+                        <Area type="monotone" dataKey="topperPercentile" name="Topper %" stroke="#10b981" fill="none" strokeDasharray="5 5" />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                {/* Chart 2: Sectional Time Allocation */}
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-lg">
+                  <h3 className="font-semibold text-sm text-slate-900 dark:text-white mb-4">Sectional Speed Comparison (Time in Minutes)</h3>
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={sectionalTimeData}>
+                        <CartesianGrid stroke={theme === 'dark' ? '#1e293b' : '#e2e8f0'} strokeDasharray="3 3" />
+                        <XAxis dataKey="section" stroke="#94a3b8" fontSize={10} />
+                        <YAxis stroke="#94a3b8" fontSize={10} />
+                        <Tooltip contentStyle={theme === 'dark' ? { backgroundColor: '#0f172a', borderColor: '#1e293b' } : { backgroundColor: '#ffffff', borderColor: '#e2e8f0', color: '#0f172a' }} />
+                        <Legend wrapperStyle={{ fontSize: 10 }} />
+                        <Bar dataKey="studentTimeMin" name="Student (Min)" fill="#1e4e79" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="topperTimeMin" name="Topper (Min)" fill="#10b981" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="avgUserTimeMin" name="Avg Candidate" fill="#475569" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                {/* Chart 3: Accuracy vs. Speed Metrics */}
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-lg">
+                  <h3 className="font-semibold text-sm text-slate-900 dark:text-white mb-4">Accuracy (%) vs. Speed (Seconds per Question)</h3>
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={accuracySpeedVariance}>
+                        <CartesianGrid stroke="#1e293b" />
+                        <XAxis dataKey="difficulty" stroke="#94a3b8" fontSize={10} />
+                        <YAxis stroke="#94a3b8" fontSize={10} />
+                        <Tooltip contentStyle={theme === 'dark' ? { backgroundColor: '#0f172a', borderColor: '#1e293b' } : { backgroundColor: '#ffffff', borderColor: '#e2e8f0', color: '#0f172a' }} />
+                        <Legend wrapperStyle={{ fontSize: 10 }} />
+                        <Line type="monotone" dataKey="studentAccuracy" name="Student Acc %" stroke="#3b82f6" strokeWidth={2} />
+                        <Line type="monotone" dataKey="timePerQSeconds" name="Time Spent (s)" stroke="#fbbf24" strokeWidth={2} />
+                        <Line type="monotone" dataKey="topperAccuracy" name="Topper Acc %" stroke="#10b981" strokeDasharray="3 3" />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                {/* Chart 4: Score Variance relative to topper */}
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-lg">
+                  <h3 className="font-semibold text-sm text-slate-900 dark:text-white mb-4">Total score benchmarks (SSC CGL)</h3>
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={scoreVariance} layout="vertical">
+                        <CartesianGrid stroke="#1e293b" />
+                        <XAxis type="number" stroke="#94a3b8" fontSize={10} />
+                        <YAxis dataKey="name" type="category" stroke="#94a3b8" fontSize={10} />
+                        <Tooltip contentStyle={theme === 'dark' ? { backgroundColor: '#0f172a', borderColor: '#1e293b' } : { backgroundColor: '#ffffff', borderColor: '#e2e8f0', color: '#0f172a' }} />
+                        <Bar dataKey="value" fill="#1e4e79" radius={[0, 4, 4, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+              </div>
+
+            </div>
+          )}
+
+          {/* TAB 2: BULK QUESTION UPLOADER PORTAL */}
+          {activeTab === 'upload' && hasTabAccess('upload') && (
+            <BulkQuestionImporter
+              examCatalog={examCatalog}
+              selectedUploadTestId={selectedUploadTestId}
+              setSelectedUploadTestId={setSelectedUploadTestId}
+              importerMode={importerMode}
+              setImporterMode={setImporterMode}
+              loadTemplate={loadTemplate}
+              jsonInput={jsonInput}
+              setJsonInput={setJsonInput}
+              uploadStatus={uploadStatus}
+              handleBulkUploadSubmit={handleBulkUploadSubmit}
+              parsedQuestions={parsedQuestions}
+              formQuestionsList={formQuestionsList}
+              handleClearFormQuestions={handleClearFormQuestions}
+              editingQuestionIndex={editingQuestionIndex}
+              setEditingQuestionIndex={setEditingQuestionIndex}
+              getAvailableSections={getAvailableSections}
+              customSectionName={customSectionName}
+              setCustomSectionName={setCustomSectionName}
+              selectedSection={selectedSection}
+              setSelectedSection={setSelectedSection}
+              formTextEn={formTextEn}
+              setFormTextEn={setFormTextEn}
+              formTextHi={formTextHi}
+              setFormTextHi={setFormTextHi}
+              opt1En={opt1En}
+              setOpt1En={setOpt1En}
+              opt1Hi={opt1Hi}
+              setOpt1Hi={setOpt1Hi}
+              opt2En={opt2En}
+              setOpt2En={setOpt2En}
+              opt2Hi={opt2Hi}
+              setOpt2Hi={setOpt2Hi}
+              opt3En={opt3En}
+              setOpt3En={setOpt3En}
+              opt3Hi={opt3Hi}
+              setOpt3Hi={setOpt3Hi}
+              opt4En={opt4En}
+              setOpt4En={setOpt4En}
+              opt4Hi={opt4Hi}
+              setOpt4Hi={setOpt4Hi}
+              opt5En={opt5En}
+              setOpt5En={setOpt5En}
+              opt5Hi={opt5Hi}
+              setOpt5Hi={setOpt5Hi}
+              formCorrectIndex={formCorrectIndex}
+              setFormCorrectIndex={setFormCorrectIndex}
+              formAnswerType={formAnswerType}
+              setFormAnswerType={setFormAnswerType}
+              formAnswerValue={formAnswerValue}
+              setFormAnswerValue={setFormAnswerValue}
+              formExplanationEn={formExplanationEn}
+              setFormExplanationEn={setFormExplanationEn}
+              formExplanationHi={formExplanationHi}
+              setFormExplanationHi={setFormExplanationHi}
+              formPositiveMarks={formPositiveMarks}
+              setFormPositiveMarks={setFormPositiveMarks}
+              formNegativeMarks={formNegativeMarks}
+              setFormNegativeMarks={setFormNegativeMarks}
+              handleAddFormQuestion={handleAddFormQuestion}
+              previewLanguage={previewLanguage}
+              setPreviewLanguage={setPreviewLanguage}
+              previewQuestionIndex={previewQuestionIndex}
+              setPreviewQuestionIndex={setPreviewQuestionIndex}
+              handleConfirmIngestCustomQuestions={handleConfirmIngestCustomQuestions}
+              showToast={showToast}
+              setFormQuestionsList={setFormQuestionsList}
+              setParsedQuestions={setParsedQuestions}
+            />
+          )}
+
+          {/* TAB: VOCABULARY MANAGEMENT PORTAL */}
+          {activeTab === 'vocab' && (
+            <VocabManager />
+          )}
+
+          {/* TAB 3: USER MANAGEMENT PORTAL */}
+          {activeTab === 'users' && hasTabAccess('users') && (
+            <UserManagement
+              usersList={usersList}
+              live={livePresence}
+              liveAt={liveAt}
+              onRefresh={refreshUsersList}
+              showToast={showToast}
+              examNameOf={getExamSubCategoryName}
+              currentUserId={currentUser?.id}
+            />
+          )}
+
+                    {/* TAB 4: NOTICES & ANNOUNCEMENTS MANAGER */}
+          {activeTab === 'notices' && hasTabAccess('notices') && (
+            <div className="space-y-6 text-slate-800 dark:text-slate-100 font-sans animate-in fade-in duration-200">
+              
+              {/* Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Live Notices & Updates Manager</h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Publish and manage live notices, results, and admit cards visible on client home screens</p>
+                </div>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleSyncRojgarNotices}
+                    disabled={isSyncingRojgar}
+                    className="flex items-center gap-2 px-3.5 py-2 bg-[#1e4e79] hover:bg-[#163c5e] text-white rounded-md text-xs font-semibold shadow-md transition-all disabled:opacity-50 cursor-pointer"
+                    title="Fetch and sync newly posted Jobs, Results, Admit cards, and Answer keys"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isSyncingRojgar ? 'animate-spin' : ''}`} />
+                    <span>{isSyncingRojgar ? (language === 'hi' ? 'सिंक हो रहा है...' : 'Syncing...') : (language === 'hi' ? 'लाइव सूचनाएं सिंक करें' : 'Sync Live Notifications')}</span>
+                  </button>
+                  <span className="text-xs font-bold text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-1.5 rounded-lg">
+                    {noticesList.length} total alert{noticesList.length !== 1 ? 's' : ''} active
+                  </span>
+                </div>
+              </div>
+
+              {/* Info alert */}
+              <div className="bg-blue-50 dark:bg-blue-900/10 border border-blue-200 dark:border-blue-500/25 p-4 rounded-lg flex items-start gap-3">
+                <Bell className="h-5 w-5 text-[#1e4e79] dark:text-blue-400 shrink-0 mt-0.5" />
+                <div className="text-xs">
+                  <p className="font-semibold text-[#1e4e79] dark:text-blue-400 mb-1">Live Updates Engine</p>
+                  <p className="text-slate-600 dark:text-slate-400 font-semibold leading-relaxed">
+                    Publish exam alerts, admit card download releases, and result sheets directly to the homepage updates grid. All additions will update client dashboards instantly via context state.
+                  </p>
+                </div>
+              </div>
+
+              {/* Collapsible Publish Card */}
+              <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg shadow-sm overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setIsCreateNoticeOpen(!isCreateNoticeOpen)}
+                  className="w-full flex items-center justify-between p-5 text-left cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-900/50 transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="h-8 w-8 rounded-md bg-[#1e4e79] text-white flex items-center justify-center">
+                      <PlusCircle className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="font-semibold text-sm text-slate-900 dark:text-white">Publish New Update / Alert</p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">Click to expand the alert publication form</p>
+                    </div>
+                  </div>
+                  <div className={`transition-transform duration-200 ${isCreateNoticeOpen ? 'rotate-180' : ''}`}>
+                    <ArrowDown className="h-4 w-4 text-slate-500" />
+                  </div>
+                </button>
+
+                {isCreateNoticeOpen && (
+                  <div className="border-t border-slate-200 dark:border-slate-800 p-6 bg-white dark:bg-slate-950">
+                    <form onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!noticeTitle.trim()) return;
+                      addNotice(noticeTitle, noticeType, noticeCategory, noticeDate, noticeUrl, noticeLastDate, undefined, noticeTitleHi.trim() || undefined);
+                      setNoticeTitle('');
+                      setNoticeTitleHi('');
+                      setNoticeUrl('');
+                      setNoticeLastDate('');
+                      setIsCreateNoticeOpen(false);
+                      showToast('Notice published successfully!');
+                    }} className="space-y-5 text-xs">
+                      
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-400 dark:text-slate-400 mb-2">Update Category</label>
+                          <select
+                            value={noticeCategory}
+                            onChange={(e) => setNoticeCategory(e.target.value as any)}
+                            className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] cursor-pointer"
+                          >
+                            <option value="notice">Live Notices & Announcements</option>
+                            <option value="result">Live Result Section</option>
+                            <option value="admit_card">Live Admit Card Section</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-400 dark:text-slate-400 mb-2">Label Tag (e.g. EXAM DATE, MERIT LIST)</label>
+                          <input
+                            type="text"
+                            required
+                            value={noticeType}
+                            onChange={(e) => setNoticeType(e.target.value)}
+                            placeholder="EXAM DATE, RESULT, ADMISSION, etc."
+                            className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-400 dark:text-slate-400 mb-2">Publish Date</label>
+                          <input
+                            type="date"
+                            required
+                            value={noticeDate}
+                            onChange={(e) => setNoticeDate(e.target.value)}
+                            className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] cursor-pointer"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {noticeCategory === 'notice' && (
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-400 dark:text-slate-400 mb-2">Application Last Date (Optional)</label>
+                            <input
+                              type="date"
+                              value={noticeLastDate}
+                              onChange={(e) => setNoticeLastDate(e.target.value)}
+                              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] cursor-pointer"
+                            />
+                          </div>
+                        )}
+
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-400 dark:text-slate-400 mb-2">Attachment URL / File (Optional)</label>
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={noticeUrl}
+                              onChange={(e) => setNoticeUrl(e.target.value)}
+                              placeholder="https://example.com/advisory or upload file"
+                              className="flex-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                            />
+                            <input
+                              type="file"
+                              accept="application/pdf,image/*"
+                              id="notice-attachment-upload"
+                              className="hidden"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                setIsUploadingNotice(true);
+                                const url = await uploadFileToTigrisDirect(file);
+                                if (url) {
+                                  setNoticeUrl(url);
+                                  showToast("Attachment uploaded successfully to Tigris!");
+                                }
+                                setIsUploadingNotice(false);
+                              }}
+                            />
+                            <label
+                              htmlFor={isUploadingNotice ? undefined : "notice-attachment-upload"}
+                              className={`bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition inline-flex items-center gap-1.5 shrink-0 ${
+                                isUploadingNotice ? "opacity-50 cursor-not-allowed pointer-events-none" : "cursor-pointer"
+                              }`}
+                            >
+                              <Upload className={`h-3.5 w-3.5 ${isUploadingNotice ? "" : ""}`} />
+                              {isUploadingNotice ? "Uploading..." : "Upload File"}
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-400 dark:text-slate-400 mb-2">Update Heading Title (English)</label>
+                          <textarea
+                            required
+                            value={noticeTitle}
+                            onChange={(e) => setNoticeTitle(e.target.value)}
+                            placeholder="Type notice title description in English..."
+                            rows={3}
+                            className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] resize-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-400 dark:text-slate-400 mb-2">Update Heading Title (Hindi)</label>
+                          <textarea
+                            value={noticeTitleHi}
+                            onChange={(e) => setNoticeTitleHi(e.target.value)}
+                            placeholder="टाइटल हिन्दी में दर्ज करें (वैकल्पिक)..."
+                            rows={3}
+                            className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] resize-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end pt-3">
+                        <button
+                          type="submit"
+                          className="flex items-center justify-center gap-2 bg-[#1e4e79] text-white font-bold py-2.5 px-6 rounded-lg text-xs hover:bg-[#163c5e] transition-all shadow-md cursor-pointer"
+                        >
+                          Publish Alert
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                )}
+              </div>
+
+              {/* Active Board List — Full Width */}
+              <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-6 rounded-lg shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                  <h3 className="font-semibold text-xs text-slate-900 dark:text-white flex items-center gap-2">
+                    <Bell className="h-4.5 w-4.5 text-[#1e4e79]" /> Active Updates Board
+                  </h3>
+                  
+                  {/* Search bar */}
+                  <div className="relative w-full sm:w-64">
+                    <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-500" />
+                    <input
+                      type="text"
+                      value={noticeSearch}
+                      onChange={(e) => setNoticeSearch(e.target.value)}
+                      placeholder="Search updates..."
+                      className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg pl-9 pr-4 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 font-semibold text-xs">
+                        <th className="py-3 px-4">Heading Title</th>
+                        <th className="py-3 px-4">Category</th>
+                        <th className="py-3 px-4">Label Tag</th>
+                        <th className="py-3 px-4">Publish Date</th>
+                        <th className="py-3 px-4 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {noticesList.filter(n => 
+                        n.title.toLowerCase().includes(noticeSearch.toLowerCase()) ||
+                        n.type.toLowerCase().includes(noticeSearch.toLowerCase()) ||
+                        n.category.toLowerCase().includes(noticeSearch.toLowerCase())
+                      ).length > 0 ? (
+                        noticesList.filter(n => 
+                          n.title.toLowerCase().includes(noticeSearch.toLowerCase()) ||
+                          n.type.toLowerCase().includes(noticeSearch.toLowerCase()) ||
+                          n.category.toLowerCase().includes(noticeSearch.toLowerCase())
+                        ).map((notice) => (
+                          <tr key={notice.id} className="border-b border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900/30 transition text-slate-800 dark:text-slate-300">
+                            <td className="py-3 px-4 font-bold text-slate-900 dark:text-slate-100 max-w-md">
+                              {notice.url ? (
+                                <a href={notice.url} target="_blank" rel="noopener noreferrer" className="text-[#1e4e79] hover:text-[#1e4e79] dark:text-blue-400 dark:hover:text-blue-300 hover:underline flex items-center gap-1 mb-1">
+                                  {notice.title}
+                                  <ChevronRight className="h-3 w-3 inline animate-pulse" />
+                                </a>
+                              ) : (
+                                <span className="block mb-1">{notice.title}</span>
+                              )}
+                              {notice.lastDate && (
+                                <span className="block text-xs text-red-600 dark:text-red-500 font-semibold mt-1">
+                                  Last Date: {notice.lastDate}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 capitalize">
+                              <span className={`inline-block px-2 py-0.5 rounded text-xs font-bold ${
+                                notice.category === 'notice'
+                                  ? 'bg-blue-50 dark:bg-blue-950/40 text-[#1e4e79] dark:text-blue-400 border border-blue-200 dark:border-blue-900'
+                                  : notice.category === 'result'
+                                  ? 'bg-yellow-50 dark:bg-yellow-950/40 text-yellow-700 dark:text-yellow-400 border border-yellow-200 dark:border-yellow-900'
+                                  : 'bg-green-50 dark:bg-green-950/40 text-green-700 dark:text-green-400 border border-green-200 dark:border-green-900'
+                              }`}>
+                                {notice.category === 'notice' ? 'Announcement' : notice.category === 'result' ? 'Result' : 'Admit Card'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4">
+                              <span className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-xs">{notice.type}</span>
+                            </td>
+                            <td className="py-3 px-4 font-semibold text-[11px] text-slate-500 dark:text-slate-400">{notice.date}</td>
+                            <td className="py-3 px-4 text-right flex items-center justify-end gap-2">
+                              <button
+                                onClick={() => selectTab('notice_details')}
+                                className="text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300 font-bold bg-indigo-50 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-900/30 hover:bg-indigo-100 dark:hover:bg-indigo-950/40 transition px-2.5 py-1.5 rounded cursor-pointer flex items-center gap-1"
+                              >
+                                <Layers className="h-3 w-3" /> Breakdown
+                              </button>
+                              <button
+                                onClick={() => handleOpenEditAnnouncement(notice)}
+                                className="text-[#1e4e79] hover:text-[#1e4e79] dark:text-blue-400 dark:hover:text-blue-300 font-bold bg-blue-50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                onClick={() => {
+                                  deleteNotice(notice.id);
+                                  showToast('Notice deleted successfully.');
+                                }}
+                                className="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 font-bold bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/30 hover:bg-red-100 dark:hover:bg-red-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td colSpan={5} className="text-center py-10 text-slate-500 font-semibold">
+                            No updates match the search filters.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4.5: NOTIFICATION INNER DETAILS & BREAKDOWN EDITOR */}
+          {activeTab === 'notice_details' && hasTabAccess('notices') && (
+            <NoticeInnerDetailsManager
+              noticesList={noticesList}
+              showToast={showToast}
+            />
+          )}
+
+          {/* TAB 5: CATEGORIES MANAGEMENT */}
+          {activeTab === 'categories' && hasTabAccess('categories') && (() => {
+            const filteredCategories = examCatalog.filter(cat => {
+              const matchesCategory = !catFilterCategory || cat.id === catFilterCategory;
+              const matchesSearch = !catFilterSearch.trim() || 
+                cat.name.toLowerCase().includes(catFilterSearch.toLowerCase()) || 
+                (cat.description && cat.description.toLowerCase().includes(catFilterSearch.toLowerCase()));
+              return matchesCategory && matchesSearch;
+            });
+
+            return (
+              <div className="space-y-6 text-slate-800 dark:text-slate-100 font-sans animate-in fade-in duration-200">
+                
+                {/* Header */}
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Manage Exam Categories</h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Create, edit, reorder, and delete main exam categories</p>
+                  </div>
+                  <span className="text-xs font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-1.5 rounded-lg">
+                    {filteredCategories.length} categor{filteredCategories.length !== 1 ? 'ies' : 'y'} shown
+                  </span>
+                </div>
+
+                {/* Collapsible Add Category Card */}
+                <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg shadow-sm overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setIsCreateCategoryOpen(!isCreateCategoryOpen)}
+                    className="w-full flex items-center justify-between p-5 text-left cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-900/50 transition-colors"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="h-8 w-8 rounded-md bg-[#1e4e79] text-white flex items-center justify-center">
+                        <FolderPlus className="h-4.5 w-4.5" />
+                      </div>
+                      <div>
+                        <p className="font-semibold text-sm text-slate-900 dark:text-white">Create New Category</p>
+                        <p className="text-[11px] text-slate-400">Click to expand the category creation form</p>
+                      </div>
+                    </div>
+                    <div className={`transition-transform duration-200 ${isCreateCategoryOpen ? 'rotate-180' : ''}`}>
+                      <ArrowDown className="h-4 w-4 text-slate-500" />
+                    </div>
+                  </button>
+
+                  {isCreateCategoryOpen && (
+                    <div className="border-t border-slate-200 dark:border-slate-800 p-6 bg-white dark:bg-slate-950">
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (!newCategoryName.trim()) return;
+                          addCategory(
+                            newCategoryName.trim(), 
+                            newCategoryLogoUrl.trim() || undefined,
+                            newCategoryIsPopular,
+                            newCategoryDescription.trim(),
+                            newCategoryCountText.trim(),
+                            newCategoryNameHi.trim() || undefined
+                          );
+                          setNewCategoryName('');
+                          setNewCategoryNameHi('');
+                          setNewCategoryLogoUrl('');
+                          setNewCategoryIsPopular(false);
+                          setNewCategoryDescription('');
+                          setNewCategoryCountText('');
+                          setIsCreateCategoryOpen(false);
+                          showToast('Category created successfully!');
+                        }}
+                        className="space-y-4"
+                      >
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                              Category Name (English)
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              value={newCategoryName}
+                              onChange={(e) => setNewCategoryName(e.target.value)}
+                              placeholder="e.g. UPSC Exams, SSC Exams"
+                              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                              Category Name (Hindi)
+                            </label>
+                            <input
+                              type="text"
+                              value={newCategoryNameHi}
+                              onChange={(e) => setNewCategoryNameHi(e.target.value)}
+                              placeholder="e.g. यूपीएससी परीक्षा, एसएससी परीक्षा"
+                              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                            Category Logo Image URL
+                          </label>
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={newCategoryLogoUrl}
+                              onChange={(e) => setNewCategoryLogoUrl(e.target.value)}
+                              placeholder="e.g. https://example.com/logo.png or upload image"
+                              className="flex-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                            />
+                            <input
+                              type="file"
+                              accept="image/*"
+                              id="new-category-logo-upload"
+                              className="hidden"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                setIsUploadingCategoryLogo(true);
+                                const url = await uploadFileToTigrisDirect(file);
+                                if (url) {
+                                  setNewCategoryLogoUrl(url);
+                                  showToast("Logo uploaded successfully to Tigris!");
+                                }
+                                setIsUploadingCategoryLogo(false);
+                              }}
+                            />
+                            <label
+                              htmlFor={isUploadingCategoryLogo ? undefined : "new-category-logo-upload"}
+                              className={`bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition inline-flex items-center gap-1.5 shrink-0 ${
+                                isUploadingCategoryLogo ? "opacity-50 cursor-not-allowed pointer-events-none" : "cursor-pointer"
+                              }`}
+                            >
+                              <Upload className={`h-3.5 w-3.5 ${isUploadingCategoryLogo ? "" : ""}`} />
+                              {isUploadingCategoryLogo ? "Uploading..." : "Upload Logo"}
+                            </label>
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                            Description (e.g. SSC CGL, CHSL, MTS, GD Constable)
+                          </label>
+                          <input
+                            type="text"
+                            value={newCategoryDescription}
+                            onChange={(e) => setNewCategoryDescription(e.target.value)}
+                            placeholder="List sub-exams or a brief description"
+                            className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                            Test Count / Badge Text (e.g. 45+ Tests)
+                          </label>
+                          <input
+                            type="text"
+                            value={newCategoryCountText}
+                            onChange={(e) => setNewCategoryCountText(e.target.value)}
+                            placeholder="e.g. 45+ Tests"
+                            className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                          />
+                        </div>
+                        <div className="flex items-center gap-2 pt-1.5">
+                          <input
+                            type="checkbox"
+                            id="newCategoryIsPopular"
+                            checked={newCategoryIsPopular}
+                            onChange={(e) => setNewCategoryIsPopular(e.target.checked)}
+                            className="h-4 w-4 rounded border-slate-300 text-[#1e4e79] focus:ring-blue-500 cursor-pointer"
+                          />
+                          <label htmlFor="newCategoryIsPopular" className="text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
+                            Show in Popular Exam Mock Series section on homepage
+                          </label>
+                        </div>
+                        <div className="flex justify-end pt-2">
+                          <button
+                            type="submit"
+                            className="bg-[#1e4e79] hover:bg-[#163c5e] text-white font-bold py-2.5 px-6 rounded-lg text-xs transition cursor-pointer shadow-md"
+                          >
+                            Create Category
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  )}
+                </div>
+
+                {/* Filter Bar */}
+                <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-4 shadow-sm font-sans">
+                  <div className="flex flex-wrap gap-3 items-center">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+                      <Search className="h-3.5 w-3.5 text-slate-400" /> Filter
+                    </div>
+                    <div className="relative flex-1 min-w-[180px]">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={catFilterSearch}
+                        onChange={(e) => setCatFilterSearch(e.target.value)}
+                        placeholder="Search exam category..."
+                        className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] font-semibold"
+                      />
+                    </div>
+                    <select
+                      value={catFilterCategory}
+                      onChange={(e) => setCatFilterCategory(e.target.value)}
+                      className="flex-1 min-w-[140px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] cursor-pointer font-semibold"
+                    >
+                      <option value="">All Exam Categories</option>
+                      {examCatalog.map((cat: any) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
+                    </select>
+                    {(catFilterSearch || catFilterCategory) && (
+                      <button type="button" onClick={() => { setCatFilterSearch(''); setCatFilterCategory(''); }} className="text-[11px] text-slate-500 hover:text-red-500 font-bold cursor-pointer flex items-center gap-1 transition-colors">
+                        <X className="h-3.5 w-3.5" /> Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Categories Table Card — Full Width */}
+                <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg shadow-sm p-6">
+                  <h3 className="font-semibold text-sm text-slate-900 dark:text-white mb-6">
+                    Active Exam Categories
+                  </h3>
+                  
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-400 text-[11px] font-semibold">
+                          <th className="py-3 px-4">Logo</th>
+                          <th className="py-3 px-4">Name</th>
+                          <th className="py-3 px-4">Description</th>
+                          <th className="py-3 px-4">Count Text</th>
+                          <th className="py-3 px-4">Popular?</th>
+                          <th className="py-3 px-4">Sub Categories</th>
+                          <th className="py-3 px-4 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredCategories.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="text-center py-10 text-slate-400 dark:text-slate-500 font-semibold">
+                              No exam categories found matching search filters.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredCategories.map(cat => (
+                            <tr key={cat.id} className="border-b border-slate-50 dark:border-slate-900 hover:bg-slate-50/50 dark:hover:bg-slate-900/30 transition-colors">
+                              
+                              {/* Logo */}
+                              <td className="py-3.5 px-4">
+                                {editingCategoryId === cat.id ? (
+                                  <div className="flex items-center gap-1.5 w-36">
+                                    <input
+                                      type="text"
+                                      value={editingCategoryLogoUrl}
+                                      onChange={(e) => setEditingCategoryLogoUrl(e.target.value)}
+                                      placeholder="e.g. Logo URL"
+                                      className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2.5 py-1 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#1e4e79] font-semibold w-20 flex-1 min-w-0"
+                                    />
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      id={`edit-category-logo-${cat.id}`}
+                                      className="hidden"
+                                      onChange={async (e) => {
+                                        const file = e.target.files?.[0];
+                                        if (!file) return;
+                                        setIsUploadingCategoryLogo(true);
+                                        const url = await uploadFileToTigrisDirect(file);
+                                        if (url) {
+                                          setEditingCategoryLogoUrl(url);
+                                          showToast("Logo uploaded successfully to Tigris!");
+                                        }
+                                        setIsUploadingCategoryLogo(false);
+                                      }}
+                                    />
+                                    <label
+                                      htmlFor={isUploadingCategoryLogo ? undefined : `edit-category-logo-${cat.id}`}
+                                      className={`bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 p-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition inline-flex items-center justify-center cursor-pointer shrink-0 ${
+                                        isUploadingCategoryLogo ? "opacity-50 pointer-events-none" : ""
+                                      }`}
+                                      title="Upload Logo to Tigris"
+                                    >
+                                      <Upload className={`h-3.5 w-3.5 ${isUploadingCategoryLogo ? "" : ""}`} />
+                                    </label>
+                                  </div>
+                                ) : cat.logoUrl ? (
+                                  <img
+                                    src={cat.logoUrl}
+                                    alt={cat.name}
+                                    className="w-8 h-8 rounded-full object-cover border border-slate-200 dark:border-slate-800"
+                                  />
+                                ) : (
+                                  <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs text-slate-400 font-bold">
+                                    None
+                                  </div>
+                                )}
+                              </td>
+
+                              {/* Name */}
+                              <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-slate-200">
+                                {editingCategoryId === cat.id ? (
+                                  <input
+                                    type="text"
+                                    value={editingCategoryName}
+                                    onChange={(e) => setEditingCategoryName(e.target.value)}
+                                    className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2.5 py-1 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#1e4e79] font-bold w-full max-w-xs"
+                                  />
+                                ) : (
+                                  <span>{cat.name}</span>
+                                )}
+                              </td>
+
+                              {/* Description */}
+                              <td className="py-3.5 px-4 text-slate-500 max-w-xs truncate">
+                                {editingCategoryId === cat.id ? (
+                                  <input
+                                    type="text"
+                                    value={editingCategoryDescription}
+                                    onChange={(e) => setEditingCategoryDescription(e.target.value)}
+                                    className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2.5 py-1 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#1e4e79] font-medium w-full"
+                                  />
+                                ) : (
+                                  <span>{cat.description || '-'}</span>
+                                )}
+                              </td>
+
+                              {/* Count Text */}
+                              <td className="py-3.5 px-4 font-semibold text-slate-600 dark:text-slate-400">
+                                {editingCategoryId === cat.id ? (
+                                  <input
+                                    type="text"
+                                    value={editingCategoryCountText}
+                                    onChange={(e) => setEditingCategoryCountText(e.target.value)}
+                                    className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2.5 py-1 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#1e4e79] font-medium w-24"
+                                  />
+                                ) : (
+                                  <span>{cat.countText || '-'}</span>
+                                )}
+                              </td>
+
+                              {/* Is Popular */}
+                              <td className="py-3.5 px-4">
+                                {editingCategoryId === cat.id ? (
+                                  <input
+                                    type="checkbox"
+                                    checked={editingCategoryIsPopular}
+                                    onChange={(e) => setEditingCategoryIsPopular(e.target.checked)}
+                                    className="h-4 w-4 rounded border-slate-300 text-[#1e4e79] focus:ring-blue-500 cursor-pointer"
+                                  />
+                                ) : cat.isPopular ? (
+                                  <span className="px-2 py-0.5 rounded text-xs font-bold bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400">Popular</span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded text-xs font-bold bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-400">Regular</span>
+                                )}
+                              </td>
+
+                              <td className="py-3.5 px-4 font-semibold text-slate-500">{cat.subCategories.length} Sub-cat(s)</td>
+                              <td className="py-3.5 px-4 text-right flex items-center justify-end gap-2">
+                                {editingCategoryId === cat.id ? (
+                                  <>
+                                    <button
+                                      onClick={() => {
+                                        if (editingCategoryName.trim()) {
+                                          editCategory(
+                                            cat.id,
+                                            editingCategoryName.trim(),
+                                            editingCategoryLogoUrl.trim() || undefined,
+                                            editingCategoryIsPopular,
+                                            editingCategoryDescription.trim(),
+                                            editingCategoryCountText.trim()
+                                          );
+                                          setEditingCategoryId(null);
+                                          showToast('Category updated successfully.');
+                                        }
+                                      }}
+                                      className="text-green-600 dark:text-green-400 font-bold bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-900/30 hover:bg-green-100 dark:hover:bg-green-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                                    >
+                                      Save
+                                    </button>
+                                    <button
+                                      onClick={() => setEditingCategoryId(null)}
+                                      className="text-slate-500 dark:text-slate-400 font-bold bg-slate-50 dark:bg-slate-950/20 border border-slate-200 dark:border-slate-800/30 hover:bg-slate-100 dark:hover:bg-slate-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <button
+                                      disabled={examCatalog.indexOf(cat) === 0}
+                                      onClick={() => {
+                                        const idx = examCatalog.indexOf(cat);
+                                        if (idx > 0) {
+                                          const newCatalog = [...examCatalog];
+                                          [newCatalog[idx], newCatalog[idx - 1]] = [newCatalog[idx - 1], newCatalog[idx]];
+                                          reorderCategories(newCatalog);
+                                          showToast('Category moved up successfully.');
+                                        }
+                                      }}
+                                      className="text-slate-500 hover:text-slate-700 disabled:opacity-30 disabled:pointer-events-none p-1.5 rounded bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 cursor-pointer"
+                                      title="Move Up"
+                                    >
+                                      <ArrowUp className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      disabled={examCatalog.indexOf(cat) === examCatalog.length - 1}
+                                      onClick={() => {
+                                        const idx = examCatalog.indexOf(cat);
+                                        if (idx < examCatalog.length - 1) {
+                                          const newCatalog = [...examCatalog];
+                                          [newCatalog[idx], newCatalog[idx + 1]] = [newCatalog[idx + 1], newCatalog[idx]];
+                                          reorderCategories(newCatalog);
+                                          showToast('Category moved down successfully.');
+                                        }
+                                      }}
+                                      className="text-slate-500 hover:text-slate-700 disabled:opacity-30 disabled:pointer-events-none p-1.5 rounded bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 cursor-pointer"
+                                      title="Move Down"
+                                    >
+                                      <ArrowDown className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      onClick={() => {
+                                        setEditingCategoryId(cat.id);
+                                        setEditingCategoryName(cat.name);
+                                        setEditingCategoryLogoUrl(cat.logoUrl || '');
+                                        setEditingCategoryIsPopular(cat.isPopular || false);
+                                        setEditingCategoryDescription(cat.description || '');
+                                        setEditingCategoryCountText(cat.countText || '');
+                                      }}
+                                      className="text-[#1e4e79] hover:text-[#1e4e79] font-bold bg-blue-50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      onClick={() => {
+                                        deleteCategory(cat.id);
+                                        showToast('Category deleted successfully.');
+                                      }}
+                                      className="text-red-500 hover:text-red-700 font-bold bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/30 hover:bg-red-100 dark:hover:bg-red-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                                    >
+                                      Delete
+                                    </button>
+                                  </>
+                                )}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+          {activeTab === 'subcategories' && hasTabAccess('subcategories') && (() => {
+            const filteredSubCategories: { cat: any; sub: any }[] = [];
+            examCatalog
+              .filter((cat: any) => !subCatFilterCategory || cat.id === subCatFilterCategory)
+              .forEach((cat: any) => {
+                cat.subCategories
+                  .filter((sub: any) => !subCatFilterSubCategory || sub.id === subCatFilterSubCategory)
+                  .filter((sub: any) => !subCatFilterSearch.trim() || sub.name.toLowerCase().includes(subCatFilterSearch.toLowerCase()))
+                  .forEach((sub: any) => {
+                    filteredSubCategories.push({ cat, sub });
+                  });
+              });
+
+            return (
+              <div className="space-y-6 text-slate-800 dark:text-slate-100 font-sans animate-in fade-in duration-200">
+                
+                {/* Header */}
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Manage Sub-Categories</h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Create, edit, reorder, and delete exam sub-categories under main categories</p>
+                  </div>
+                  <span className="text-xs font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-1.5 rounded-lg">
+                    {filteredSubCategories.length} sub-categor{filteredSubCategories.length !== 1 ? 'ies' : 'y'} shown
+                  </span>
+                </div>
+
+                {/* Collapsible Add Card */}
+                <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg shadow-sm overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setIsCreateSubCategoryOpen(!isCreateSubCategoryOpen)}
+                    className="w-full flex items-center justify-between p-5 text-left cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-900/50 transition-colors"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="h-8 w-8 rounded-md bg-[#1e4e79] text-white flex items-center justify-center">
+                        <Layers className="h-4.5 w-4.5" />
+                      </div>
+                      <div>
+                        <p className="font-semibold text-sm text-slate-900 dark:text-white">Create Sub-Category</p>
+                        <p className="text-[11px] text-slate-400">Click to expand the subcategory creation form</p>
+                      </div>
+                    </div>
+                    <div className={`transition-transform duration-200 ${isCreateSubCategoryOpen ? 'rotate-180' : ''}`}>
+                      <ArrowDown className="h-4 w-4 text-slate-500" />
+                    </div>
+                  </button>
+
+                  {isCreateSubCategoryOpen && (
+                    <div className="border-t border-slate-200 dark:border-slate-800 p-6 bg-white dark:bg-slate-950">
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (!newSubCategoryParent || !newSubCategoryName.trim()) {
+                            alert('Please select a parent category and enter a name.');
+                            return;
+                          }
+                          addSubCategory(newSubCategoryParent, newSubCategoryName.trim(), newSubCategoryNameHi.trim() || undefined);
+                          setNewSubCategoryName('');
+                          setNewSubCategoryNameHi('');
+                          setIsCreateSubCategoryOpen(false);
+                          showToast('Subcategory created successfully!');
+                        }}
+                        className="space-y-4"
+                      >
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                              Parent Category
+                            </label>
+                            <select
+                              required
+                              value={newSubCategoryParent}
+                              onChange={(e) => setNewSubCategoryParent(e.target.value)}
+                              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] cursor-pointer"
+                            >
+                              <option value="">-- Select Parent Category --</option>
+                              {examCatalog.map(cat => (
+                                <option key={cat.id} value={cat.id}>{cat.name}</option>
+                              ))}
+                            </select>
+                          </div>
+                          
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                              Sub Category Name (English)
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              value={newSubCategoryName}
+                              onChange={(e) => setNewSubCategoryName(e.target.value)}
+                              placeholder="e.g. SSC CGL, IBPS RRB PO"
+                              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                              Sub Category Name (Hindi)
+                            </label>
+                            <input
+                              type="text"
+                              value={newSubCategoryNameHi}
+                              onChange={(e) => setNewSubCategoryNameHi(e.target.value)}
+                              placeholder="e.g. एसएससी सीजीएल, आईबीपीएस आरआरबी पीओ"
+                              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                            />
+                          </div>
+                        </div>
+                        
+                        <div className="flex justify-end">
+                          <button
+                            type="submit"
+                            className="bg-[#1e4e79] hover:bg-[#163c5e] text-white font-bold py-2.5 px-6 rounded-lg text-xs transition cursor-pointer shadow-md"
+                          >
+                            Create Sub Category
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  )}
+                </div>
+
+                {/* Filter Bar */}
+                <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-4 shadow-sm font-sans">
+                  <div className="flex flex-wrap gap-3 items-center">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+                      <Search className="h-3.5 w-3.5 text-slate-400" /> Filter
+                    </div>
+                    <div className="relative flex-1 min-w-[180px]">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={subCatFilterSearch}
+                        onChange={(e) => setSubCatFilterSearch(e.target.value)}
+                        placeholder="Search subcategory name..."
+                        className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] font-semibold"
+                      />
+                    </div>
+                    <select
+                      value={subCatFilterCategory}
+                      onChange={(e) => { setSubCatFilterCategory(e.target.value); setSubCatFilterSubCategory(''); }}
+                      className="flex-1 min-w-[140px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] cursor-pointer font-semibold"
+                    >
+                      <option value="">All Exam Categories</option>
+                      {examCatalog.map((cat: any) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
+                    </select>
+                    <select
+                      value={subCatFilterSubCategory}
+                      onChange={(e) => setSubCatFilterSubCategory(e.target.value)}
+                      disabled={!subCatFilterCategory}
+                      className="flex-1 min-w-[140px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] cursor-pointer font-semibold disabled:opacity-40"
+                    >
+                      <option value="">All Sub Categories</option>
+                      {examCatalog.find((c: any) => c.id === subCatFilterCategory)?.subCategories.map((sub: any) => <option key={sub.id} value={sub.id}>{sub.name}</option>) || null}
+                    </select>
+                    {(subCatFilterSearch || subCatFilterCategory || subCatFilterSubCategory) && (
+                      <button type="button" onClick={() => { setSubCatFilterSearch(''); setSubCatFilterCategory(''); setSubCatFilterSubCategory(''); }} className="text-[11px] text-slate-500 hover:text-red-500 font-bold cursor-pointer flex items-center gap-1 transition-colors">
+                        <X className="h-3.5 w-3.5" /> Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Subcategories Table Card — Full Width */}
+                <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg shadow-sm p-6">
+                  <h3 className="font-semibold text-sm text-slate-900 dark:text-white mb-6">
+                    Active Sub Categories
+                  </h3>
+                  
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-400 text-[11px] font-semibold">
+                          <th className="py-3 px-4">Parent Category</th>
+                          <th className="py-3 px-4">Sub Category Name</th>
+                          <th className="py-3 px-4">Mock Tests Count</th>
+                          <th className="py-3 px-4 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredSubCategories.length === 0 ? (
+                          <tr>
+                            <td colSpan={4} className="text-center py-10 text-slate-400 dark:text-slate-500 font-semibold">
+                              No sub categories found matching search filters.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredSubCategories.map(({ cat, sub }) => (
+                            <tr key={sub.id} className="border-b border-slate-50 dark:border-slate-900 hover:bg-slate-50/50 dark:hover:bg-slate-900/30 transition-colors">
+                              <td className="py-3.5 px-4 font-bold text-slate-500">{cat.name}</td>
+                              <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-slate-200">
+                                {editingSubCategoryId === sub.id ? (
+                                  <input
+                                    type="text"
+                                    value={editingSubCategoryName}
+                                    onChange={(e) => setEditingSubCategoryName(e.target.value)}
+                                    className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2.5 py-1 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#1e4e79] font-bold w-full max-w-xs"
+                                  />
+                                ) : (
+                                  <span>{sub.name}</span>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4 font-semibold text-slate-500">{sub.tests.length} mock test(s)</td>
+                              <td className="py-3.5 px-4 text-right flex items-center justify-end gap-2">
+                                {editingSubCategoryId === sub.id ? (
+                                  <>
+                                    <button
+                                      onClick={() => {
+                                        if (editingSubCategoryName.trim()) {
+                                          editSubCategory(cat.id, sub.id, editingSubCategoryName.trim());
+                                          setEditingSubCategoryId(null);
+                                          showToast('Subcategory renamed successfully.');
+                                        }
+                                      }}
+                                      className="text-green-600 dark:text-green-400 font-bold bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-900/30 hover:bg-green-100 dark:hover:bg-green-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                                    >
+                                      Save
+                                    </button>
+                                    <button
+                                      onClick={() => setEditingSubCategoryId(null)}
+                                      className="text-slate-500 dark:text-slate-400 font-bold bg-slate-50 dark:bg-slate-950/20 border border-slate-200 dark:border-slate-800/30 hover:bg-slate-100 dark:hover:bg-slate-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <button
+                                      disabled={cat.subCategories.indexOf(sub) === 0}
+                                      onClick={() => {
+                                        const idx = cat.subCategories.indexOf(sub);
+                                        if (idx > 0) {
+                                          const newSubs = [...cat.subCategories];
+                                          [newSubs[idx], newSubs[idx - 1]] = [newSubs[idx - 1], newSubs[idx]];
+                                          reorderSubCategories(cat.id, newSubs);
+                                          showToast('Subcategory moved up successfully.');
+                                        }
+                                      }}
+                                      className="text-slate-500 hover:text-slate-700 disabled:opacity-30 disabled:pointer-events-none p-1.5 rounded bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 cursor-pointer"
+                                      title="Move Up"
+                                    >
+                                      <ArrowUp className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      disabled={cat.subCategories.indexOf(sub) === cat.subCategories.length - 1}
+                                      onClick={() => {
+                                        const idx = cat.subCategories.indexOf(sub);
+                                        if (idx < cat.subCategories.length - 1) {
+                                          const newSubs = [...cat.subCategories];
+                                          [newSubs[idx], newSubs[idx + 1]] = [newSubs[idx + 1], newSubs[idx]];
+                                          reorderSubCategories(cat.id, newSubs);
+                                          showToast('Subcategory moved down successfully.');
+                                        }
+                                      }}
+                                      className="text-slate-500 hover:text-slate-700 disabled:opacity-30 disabled:pointer-events-none p-1.5 rounded bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 cursor-pointer"
+                                      title="Move Down"
+                                    >
+                                      <ArrowDown className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      onClick={() => {
+                                        setEditingSubCategoryId(sub.id);
+                                        setEditingSubCategoryName(sub.name);
+                                      }}
+                                      className="text-[#1e4e79] hover:text-[#1e4e79] font-bold bg-blue-50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      onClick={() => {
+                                        deleteSubCategory(cat.id, sub.id);
+                                        showToast('Subcategory deleted successfully.');
+                                      }}
+                                      className="text-red-500 hover:text-red-700 font-bold bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/30 hover:bg-red-100 dark:hover:bg-red-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                                    >
+                                      Delete
+                                    </button>
+                                  </>
+                                )}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* TAB 6.5: SUB-SUB-CATEGORIES MANAGEMENT */}
+          {activeTab === 'subsubcategories' && hasTabAccess('subsubcategories') && (() => {
+            const filteredSubSubCategories: { cat: any; sub: any; subsub: any }[] = [];
+            examCatalog
+              .filter((cat: any) => !subSubCatFilterCategory || cat.id === subSubCatFilterCategory)
+              .forEach((cat: any) => {
+                cat.subCategories
+                  .filter((sub: any) => !subSubCatFilterSubCategory || sub.id === subSubCatFilterSubCategory)
+                  .forEach((sub: any) => {
+                    (sub.subSubCategories || [])
+                      .filter((subsub: any) => !subSubCatFilterSubSubCategory || subsub.id === subSubCatFilterSubSubCategory)
+                      .filter((subsub: any) => !subSubCatFilterSearch.trim() || subsub.name.toLowerCase().includes(subSubCatFilterSearch.toLowerCase()))
+                      .forEach((subsub: any) => {
+                        filteredSubSubCategories.push({ cat, sub, subsub });
+                      });
+                  });
+              });
+
+            return (
+              <div className="space-y-6 text-slate-800 dark:text-slate-100 font-sans animate-in fade-in duration-200">
+                
+                {/* Header */}
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Manage Sub-Sub-Categories</h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Create, edit, reorder, and delete subject sub-subcategories nested under sub-categories</p>
+                  </div>
+                  <span className="text-xs font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-1.5 rounded-lg">
+                    {filteredSubSubCategories.length} sub-sub-categor{filteredSubSubCategories.length !== 1 ? 'ies' : 'y'} shown
+                  </span>
+                </div>
+
+                {/* Collapsible Add Card */}
+                <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg shadow-sm overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setIsCreateSubSubCategoryOpen(!isCreateSubSubCategoryOpen)}
+                    className="w-full flex items-center justify-between p-5 text-left cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-900/50 transition-colors"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="h-8 w-8 rounded-md bg-[#1e4e79] text-white flex items-center justify-center">
+                        <FileText className="h-4.5 w-4.5" />
+                      </div>
+                      <div>
+                        <p className="font-semibold text-sm text-slate-900 dark:text-white">Create Sub-Sub Category</p>
+                        <p className="text-[11px] text-slate-400">Click to expand the sub-subcategory creation form</p>
+                      </div>
+                    </div>
+                    <div className={`transition-transform duration-200 ${isCreateSubSubCategoryOpen ? 'rotate-180' : ''}`}>
+                      <ArrowDown className="h-4 w-4 text-slate-500" />
+                    </div>
+                  </button>
+
+                  {isCreateSubSubCategoryOpen && (
+                    <div className="border-t border-slate-200 dark:border-slate-800 p-6 bg-white dark:bg-slate-950">
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (!newSubSubCategoryParentCategory || !newSubSubCategoryParentSubCategory || !newSubSubCategoryName.trim()) {
+                            alert('Please select parent category, subcategory and enter a name.');
+                            return;
+                          }
+                          addSubSubCategory(newSubSubCategoryParentCategory, newSubSubCategoryParentSubCategory, newSubSubCategoryName.trim(), newSubSubCategoryNameHi.trim() || undefined);
+                          setNewSubSubCategoryName('');
+                          setNewSubSubCategoryNameHi('');
+                          setIsCreateSubSubCategoryOpen(false);
+                          showToast('Sub-subcategory created successfully!');
+                        }}
+                        className="space-y-4"
+                      >
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                              Parent Category
+                            </label>
+                            <select
+                              required
+                              value={newSubSubCategoryParentCategory}
+                              onChange={(e) => {
+                                setNewSubSubCategoryParentCategory(e.target.value);
+                                setNewSubSubCategoryParentSubCategory('');
+                              }}
+                              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] cursor-pointer"
+                            >
+                              <option value="">-- Select Parent Category --</option>
+                              {examCatalog.map(cat => (
+                                <option key={cat.id} value={cat.id}>{cat.name}</option>
+                              ))}
+                            </select>
+                          </div>
+                          
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                              Parent Sub Category
+                            </label>
+                            <select
+                              required
+                              value={newSubSubCategoryParentSubCategory}
+                              onChange={(e) => setNewSubSubCategoryParentSubCategory(e.target.value)}
+                              disabled={!newSubSubCategoryParentCategory}
+                              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] cursor-pointer disabled:opacity-50"
+                            >
+                              <option value="">-- Select Parent Sub Category --</option>
+                              {examCatalog.find(c => c.id === newSubSubCategoryParentCategory)?.subCategories.map(sub => (
+                                <option key={sub.id} value={sub.id}>{sub.name}</option>
+                              )) || null}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                              Sub-Sub Category Name (English)
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              value={newSubSubCategoryName}
+                              onChange={(e) => setNewSubSubCategoryName(e.target.value)}
+                              placeholder="e.g. Full Test, PYP"
+                              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                              Sub-Sub Category Name (Hindi)
+                            </label>
+                            <input
+                              type="text"
+                              value={newSubSubCategoryNameHi}
+                              onChange={(e) => setNewSubSubCategoryNameHi(e.target.value)}
+                              placeholder="e.g. फुल मॉक टेस्ट, अध्याय-वार टेस्ट"
+                              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                            />
+                          </div>
+                        </div>
+                        
+                        <div className="flex justify-end">
+                          <button
+                            type="submit"
+                            className="bg-[#1e4e79] hover:bg-[#163c5e] text-white font-bold py-2.5 px-6 rounded-lg text-xs transition cursor-pointer shadow-md"
+                          >
+                            Create Sub-Sub Category
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  )}
+                </div>
+
+                {/* Filter Bar */}
+                <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-4 shadow-sm font-sans">
+                  <div className="flex flex-wrap gap-3 items-center">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+                      <Search className="h-3.5 w-3.5 text-slate-400" /> Filter
+                    </div>
+                    <div className="relative flex-1 min-w-[180px]">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={subSubCatFilterSearch}
+                        onChange={(e) => setSubSubCatFilterSearch(e.target.value)}
+                        placeholder="Search sub-subcategory name..."
+                        className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] font-semibold"
+                      />
+                    </div>
+                    <select
+                      value={subSubCatFilterCategory}
+                      onChange={(e) => { setSubSubCatFilterCategory(e.target.value); setSubSubCatFilterSubCategory(''); setSubSubCatFilterSubSubCategory(''); }}
+                      className="flex-1 min-w-[140px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] cursor-pointer font-semibold"
+                    >
+                      <option value="">All Exam Categories</option>
+                      {examCatalog.map((cat: any) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
+                    </select>
+                    <select
+                      value={subSubCatFilterSubCategory}
+                      onChange={(e) => { setSubSubCatFilterSubCategory(e.target.value); setSubSubCatFilterSubSubCategory(''); }}
+                      disabled={!subSubCatFilterCategory}
+                      className="flex-1 min-w-[140px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] cursor-pointer font-semibold disabled:opacity-40"
+                    >
+                      <option value="">All Sub Categories</option>
+                      {examCatalog.find((c: any) => c.id === subSubCatFilterCategory)?.subCategories.map((sub: any) => <option key={sub.id} value={sub.id}>{sub.name}</option>) || null}
+                    </select>
+                    <select
+                      value={subSubCatFilterSubSubCategory}
+                      onChange={(e) => setSubSubCatFilterSubSubCategory(e.target.value)}
+                      disabled={!subSubCatFilterSubCategory}
+                      className="flex-1 min-w-[140px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] cursor-pointer font-semibold disabled:opacity-40"
+                    >
+                      <option value="">All Sub-Sub Categories</option>
+                      {examCatalog.find((c: any) => c.id === subSubCatFilterCategory)?.subCategories.find((s: any) => s.id === subSubCatFilterSubCategory)?.subSubCategories?.map((subsub: any) => <option key={subsub.id} value={subsub.id}>{subsub.name}</option>) || null}
+                    </select>
+                    {(subSubCatFilterSearch || subSubCatFilterCategory || subSubCatFilterSubCategory || subSubCatFilterSubSubCategory) && (
+                      <button type="button" onClick={() => { setSubSubCatFilterSearch(''); setSubSubCatFilterCategory(''); setSubSubCatFilterSubCategory(''); setSubSubCatFilterSubSubCategory(''); }} className="text-[11px] text-slate-500 hover:text-red-500 font-bold cursor-pointer flex items-center gap-1 transition-colors">
+                        <X className="h-3.5 w-3.5" /> Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Sub-subcategories Table Card — Full Width */}
+                <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg shadow-sm p-6">
+                  <h3 className="font-semibold text-sm text-slate-900 dark:text-white mb-6">
+                    Active Sub-Sub Categories
+                  </h3>
+                  
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-400 text-[11px] font-semibold">
+                          <th className="py-3 px-4">Parent Category</th>
+                          <th className="py-3 px-4">Sub Category</th>
+                          <th className="py-3 px-4">Sub-Sub Category Name</th>
+                          <th className="py-3 px-4">Mock Tests Count</th>
+                          <th className="py-3 px-4 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredSubSubCategories.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="text-center py-10 text-slate-400 dark:text-slate-500 font-semibold">
+                              No sub-sub categories found matching search filters.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredSubSubCategories.map(({ cat, sub, subsub }) => (
+                            <tr key={subsub.id} className="border-b border-slate-50 dark:border-slate-900 hover:bg-slate-50/50 dark:hover:bg-slate-900/30 transition-colors">
+                              <td className="py-3.5 px-4 font-bold text-slate-500">{cat.name}</td>
+                              <td className="py-3.5 px-4 font-bold text-slate-500">{sub.name}</td>
+                              <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-slate-200">
+                                {editingSubSubCategoryId === subsub.id ? (
+                                  <input
+                                    type="text"
+                                    value={editingSubSubCategoryName}
+                                    onChange={(e) => setEditingSubSubCategoryName(e.target.value)}
+                                    className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2.5 py-1 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#1e4e79] font-bold w-full max-w-xs"
+                                  />
+                                ) : (
+                                  <span>{subsub.name}</span>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4 font-semibold text-slate-500">{subsub.tests.length} mock test(s)</td>
+                              <td className="py-3.5 px-4 text-right flex items-center justify-end gap-2">
+                                {editingSubSubCategoryId === subsub.id ? (
+                                  <>
+                                    <button
+                                      onClick={() => {
+                                        if (editingSubSubCategoryName.trim()) {
+                                          editSubSubCategory(cat.id, sub.id, subsub.id, editingSubSubCategoryName.trim());
+                                          setEditingSubSubCategoryId(null);
+                                          showToast('Sub-subcategory renamed successfully.');
+                                        }
+                                      }}
+                                      className="text-green-600 dark:text-green-400 font-bold bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-900/30 hover:bg-green-100 dark:hover:bg-green-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                                    >
+                                      Save
+                                    </button>
+                                    <button
+                                      onClick={() => setEditingSubSubCategoryId(null)}
+                                      className="text-slate-500 dark:text-slate-400 font-bold bg-slate-50 dark:bg-slate-950/20 border border-slate-200 dark:border-slate-800/30 hover:bg-slate-100 dark:hover:bg-slate-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <button
+                                      disabled={sub.subSubCategories.indexOf(subsub) === 0}
+                                      onClick={() => {
+                                        const idx = sub.subSubCategories.indexOf(subsub);
+                                        if (idx > 0) {
+                                          const newSubSubs = [...sub.subSubCategories];
+                                          [newSubSubs[idx], newSubSubs[idx - 1]] = [newSubSubs[idx - 1], newSubSubs[idx]];
+                                          reorderSubSubCategories(cat.id, sub.id, newSubSubs);
+                                          showToast('Sub-subcategory moved up successfully.');
+                                        }
+                                      }}
+                                      className="text-slate-500 hover:text-slate-700 disabled:opacity-30 disabled:pointer-events-none p-1.5 rounded bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 cursor-pointer"
+                                      title="Move Up"
+                                    >
+                                      <ArrowUp className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      disabled={sub.subSubCategories.indexOf(subsub) === sub.subSubCategories.length - 1}
+                                      onClick={() => {
+                                        const idx = sub.subSubCategories.indexOf(subsub);
+                                        if (idx < sub.subSubCategories.length - 1) {
+                                          const newSubSubs = [...sub.subSubCategories];
+                                          [newSubSubs[idx], newSubSubs[idx + 1]] = [newSubSubs[idx + 1], newSubSubs[idx]];
+                                          reorderSubSubCategories(cat.id, sub.id, newSubSubs);
+                                          showToast('Sub-subcategory moved down successfully.');
+                                        }
+                                      }}
+                                      className="text-slate-500 hover:text-slate-700 disabled:opacity-30 disabled:pointer-events-none p-1.5 rounded bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 cursor-pointer"
+                                      title="Move Down"
+                                    >
+                                      <ArrowDown className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      onClick={() => {
+                                        setEditingSubSubCategoryId(subsub.id);
+                                        setEditingSubSubCategoryName(subsub.name);
+                                      }}
+                                      className="text-[#1e4e79] hover:text-[#1e4e79] font-bold bg-blue-50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      onClick={() => {
+                                        deleteSubSubCategory(cat.id, sub.id, subsub.id);
+                                        showToast('Sub-subcategory deleted successfully.');
+                                      }}
+                                      className="text-red-500 hover:text-red-700 font-bold bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/30 hover:bg-red-100 dark:hover:bg-red-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                                    >
+                                      Delete
+                                    </button>
+                                  </>
+                                )}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* TAB 7: MOCK TESTS MANAGEMENT */}
+          {activeTab === 'mocks' && hasTabAccess('mocks') && (
+            <MockTestManager
+              examCatalog={examCatalog}
+              newMockCategoryParent={newMockCategoryParent}
+              setNewMockCategoryParent={setNewMockCategoryParent}
+              newMockSubCategoryParent={newMockSubCategoryParent}
+              setNewMockSubCategoryParent={setNewMockSubCategoryParent}
+              newMockSubSubCategoryParent={newMockSubSubCategoryParent}
+              setNewMockSubSubCategoryParent={setNewMockSubSubCategoryParent}
+              editingMockTestId={editingMockTestId}
+              setEditingMockTestId={setEditingMockTestId}
+              newMockTitle={newMockTitle}
+              setNewMockTitle={setNewMockTitle}
+              newMockDuration={newMockDuration}
+              setNewMockDuration={setNewMockDuration}
+              newMockQsCount={newMockQsCount}
+              setNewMockQsCount={setNewMockQsCount}
+              newMockMaxMarks={newMockMaxMarks}
+              setNewMockMaxMarks={setNewMockMaxMarks}
+              newMockRequiredTier={newMockRequiredTier}
+              setNewMockRequiredTier={setNewMockRequiredTier}
+              newMockHasSectionalTiming={newMockHasSectionalTiming}
+              setNewMockHasSectionalTiming={setNewMockHasSectionalTiming}
+              newMockSectionalTimingsStr={newMockSectionalTimingsStr}
+              setNewMockSectionalTimingsStr={setNewMockSectionalTimingsStr}
+              newMockPositiveMarks={newMockPositiveMarks}
+              setNewMockPositiveMarks={setNewMockPositiveMarks}
+              newMockNegativeMarks={newMockNegativeMarks}
+              setNewMockNegativeMarks={setNewMockNegativeMarks}
+              newMockTestbookTotalUsers={newMockTestbookTotalUsers}
+              setNewMockTestbookTotalUsers={setNewMockTestbookTotalUsers}
+              newMockTestbookTopperScore={newMockTestbookTopperScore}
+              setNewMockTestbookTopperScore={setNewMockTestbookTopperScore}
+              newMockTestbookAverageScore={newMockTestbookAverageScore}
+              setNewMockTestbookAverageScore={setNewMockTestbookAverageScore}
+              newMockTestbookCutoffScore={newMockTestbookCutoffScore}
+              setNewMockTestbookCutoffScore={setNewMockTestbookCutoffScore}
+              addMockTest={addMockTest}
+              showToast={showToast}
+              getCustomQuestionsCount={getCustomQuestionsCount}
+              reorderMockTests={reorderMockTests}
+              deleteMockTest={deleteMockTest}
+              editingMockTestTitle={editingMockTestTitle}
+              setEditingMockTestTitle={setEditingMockTestTitle}
+              editingMockPositiveMarks={editingMockPositiveMarks}
+              setEditingMockPositiveMarks={setEditingMockPositiveMarks}
+              editingMockNegativeMarks={editingMockNegativeMarks}
+              setEditingMockNegativeMarks={setEditingMockNegativeMarks}
+              editingMockTestbookTotalUsers={editingMockTestbookTotalUsers}
+              setEditingMockTestbookTotalUsers={setEditingMockTestbookTotalUsers}
+              editingMockTestbookTopperScore={editingMockTestbookTopperScore}
+              setEditingMockTestbookTopperScore={setEditingMockTestbookTopperScore}
+              editingMockTestbookAverageScore={editingMockTestbookAverageScore}
+              setEditingMockTestbookAverageScore={setEditingMockTestbookAverageScore}
+              editingMockTestbookCutoffScore={editingMockTestbookCutoffScore}
+              setEditingMockTestbookCutoffScore={setEditingMockTestbookCutoffScore}
+              editMockTestTitle={editMockTestTitle}
+            />
+          )}
+
+          {/* TAB 8: REPORTED QUESTIONS */}
+          {activeTab === 'reports' && hasTabAccess('reports') && (
+            <ReportedQuestionsManager list={reportedQuestionsList} hi={language === 'hi'} onDelete={deleteReportedQuestion} showToast={showToast} />
+          )}
+
+          {/* TAB 10: SUPPORT TEAM HELP DESK */}
+          {activeTab === 'support' && hasTabAccess('support') && (
+            <SupportHelpdesk showToast={showToast} onUnreadChange={setSupportUnread} />
+          )}
+
+          {/* TAB 9: ANNOUNCEMENTS MANAGER */}
+          {activeTab === 'announcements' && hasTabAccess('announcements') && (
+            <div className="space-y-6 text-slate-800 dark:text-slate-100 font-sans animate-in fade-in duration-200">
+              
+              {/* Header */}
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Official Announcements Publisher</h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Publish special alerts and visual news banner cards that slide horizontally on the mobile app home screen</p>
+                </div>
+                <span className="text-xs font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-1.5 rounded-lg">
+                  {noticesList.filter(n => n.category === 'announcement').length} announcement{noticesList.filter(n => n.category === 'announcement').length !== 1 ? 's' : ''} active
+                </span>
+              </div>
+
+              {/* Info alert */}
+              <div className="bg-blue-50 dark:bg-blue-900/10 border border-blue-200 dark:border-blue-500/25 p-4 rounded-lg flex items-start gap-3">
+                <Megaphone className="h-5 w-5 text-[#1e4e79] dark:text-blue-400 shrink-0 mt-0.5" />
+                <div className="text-xs">
+                  <p className="font-semibold text-[#1e4e79] dark:text-blue-400 mb-1">Mobile Banner Engine</p>
+                  <p className="text-slate-600 dark:text-slate-400 font-semibold leading-relaxed">
+                    Create and publish official announcements that will appear as a swipable horizontal carousel on the mobile app home screen. Announcements are saved as a special category of notices.
+                  </p>
+                </div>
+              </div>
+
+              {/* Collapsible Publish Card */}
+              <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg shadow-sm overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setIsCreateAnnouncementOpen(!isCreateAnnouncementOpen)}
+                  className="w-full flex items-center justify-between p-5 text-left cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-900/50 transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="h-8 w-8 rounded-md bg-[#1e4e79] text-white flex items-center justify-center">
+                      <Megaphone className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="font-semibold text-sm text-slate-900 dark:text-white">Publish Announcement</p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">Click to expand the announcement editor</p>
+                    </div>
+                  </div>
+                  <div className={`transition-transform duration-200 ${isCreateAnnouncementOpen ? 'rotate-180' : ''}`}>
+                    <ArrowDown className="h-4 w-4 text-slate-500" />
+                  </div>
+                </button>
+
+                {isCreateAnnouncementOpen && (
+                  <div className="border-t border-slate-200 dark:border-slate-800 p-6 bg-white dark:bg-slate-950">
+                    <form onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!announcementTitle.trim()) return;
+                      addNotice(announcementTitle, announcementType, 'announcement', announcementDate, announcementUrl, undefined, announcementImageUrl, announcementTitleHi.trim() || undefined);
+                      setAnnouncementTitle('');
+                      setAnnouncementTitleHi('');
+                      setAnnouncementUrl('');
+                      setAnnouncementImageUrl('');
+                      setIsCreateAnnouncementOpen(false);
+                      showToast('Announcement published successfully!');
+                    }} className="space-y-5 text-xs">
+                      
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-400 dark:text-slate-400 mb-2">Announcement Type / Tag</label>
+                          <input
+                            type="text"
+                            required
+                            value={announcementType}
+                            onChange={(e) => setAnnouncementType(e.target.value)}
+                            placeholder="e.g., PROMOTION, ALERT, NEWS, SOCIAL"
+                            className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-400 dark:text-slate-400 mb-2">Publish Date</label>
+                          <input
+                            type="date"
+                            required
+                            value={announcementDate}
+                            onChange={(e) => setAnnouncementDate(e.target.value)}
+                            className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] cursor-pointer"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-400 dark:text-slate-400 mb-2">Details Link / URL (Optional)</label>
+                          <input
+                            type="url"
+                            value={announcementUrl}
+                            onChange={(e) => setAnnouncementUrl(e.target.value)}
+                            placeholder="https://example.com/details"
+                            className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-400 dark:text-slate-400 mb-2">Image URL / Banner (Optional)</label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={announcementImageUrl}
+                            onChange={(e) => setAnnouncementImageUrl(e.target.value)}
+                            placeholder="https://example.com/image.png or upload banner"
+                            className="flex-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                          />
+                          <input
+                            type="file"
+                            accept="image/*"
+                            id="announcement-banner-upload"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              setIsUploadingAnnouncement(true);
+                              const url = await uploadFileToTigrisDirect(file);
+                              if (url) {
+                                setAnnouncementImageUrl(url);
+                                showToast("Banner uploaded successfully to Tigris!");
+                              }
+                              setIsUploadingAnnouncement(false);
+                            }}
+                          />
+                          <label
+                            htmlFor={isUploadingAnnouncement ? undefined : "announcement-banner-upload"}
+                            className={`bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition inline-flex items-center gap-1.5 shrink-0 ${
+                              isUploadingAnnouncement ? "opacity-50 cursor-not-allowed pointer-events-none" : "cursor-pointer"
+                            }`}
+                          >
+                            <Upload className={`h-3.5 w-3.5 ${isUploadingAnnouncement ? "" : ""}`} />
+                            {isUploadingAnnouncement ? "Uploading..." : "Upload Banner"}
+                          </label>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-500 mt-1 font-semibold">
+                          Perfect size for tile view is 1200x600 (aspect ratio 2:1) for clean coverage.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-400 dark:text-slate-400 mb-2">Announcement Content (English)</label>
+                          <textarea
+                            required
+                            value={announcementTitle}
+                            onChange={(e) => setAnnouncementTitle(e.target.value)}
+                            placeholder="Type announcement description content in English..."
+                            rows={4}
+                            className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] resize-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-400 dark:text-slate-400 mb-2">Announcement Content (Hindi)</label>
+                          <textarea
+                            value={announcementTitleHi}
+                            onChange={(e) => setAnnouncementTitleHi(e.target.value)}
+                            placeholder="घोषणा हिन्दी में दर्ज करें (वैकल्पिक)..."
+                            rows={4}
+                            className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] resize-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end pt-3">
+                        <button
+                          type="submit"
+                          className="flex items-center justify-center gap-2 bg-[#1e4e79] text-white font-bold py-2.5 px-6 rounded-lg text-xs hover:bg-[#163c5e] transition-all shadow-md cursor-pointer"
+                        >
+                          Publish Announcement
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                )}
+              </div>
+
+              {/* Active Announcements List Card — Full Width */}
+              <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-6 rounded-lg shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                  <h3 className="font-semibold text-xs text-slate-900 dark:text-white flex items-center gap-2">
+                    <Megaphone className="h-4.5 w-4.5 text-[#1e4e79]" /> Active Announcements Banners
+                  </h3>
+                  
+                  {/* Search bar */}
+                  <div className="relative w-full sm:w-64">
+                    <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-500" />
+                    <input
+                      type="text"
+                      value={announcementSearch}
+                      onChange={(e) => setAnnouncementSearch(e.target.value)}
+                      placeholder="Search announcements..."
+                      className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg pl-9 pr-4 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 font-semibold text-xs">
+                        <th className="py-3 px-4">Content</th>
+                        <th className="py-3 px-4">Tag</th>
+                        <th className="py-3 px-4">Date</th>
+                        <th className="py-3 px-4 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {noticesList.filter(n => n.category === 'announcement').filter(n => 
+                        n.title.toLowerCase().includes(announcementSearch.toLowerCase()) ||
+                        n.type.toLowerCase().includes(announcementSearch.toLowerCase())
+                      ).length > 0 ? (
+                        noticesList.filter(n => n.category === 'announcement').filter(n => 
+                          n.title.toLowerCase().includes(announcementSearch.toLowerCase()) ||
+                          n.type.toLowerCase().includes(announcementSearch.toLowerCase())
+                        ).map((ann) => (
+                          <tr key={ann.id} className="border-b border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900/30 transition text-slate-800 dark:text-slate-300">
+                            <td className="py-3 px-4 font-bold text-slate-900 dark:text-slate-100 max-w-sm">
+                              {ann.url ? (
+                                <a href={ann.url} target="_blank" rel="noopener noreferrer" className="text-[#1e4e79] hover:text-[#1e4e79] dark:text-blue-400 dark:hover:text-blue-300 hover:underline flex items-center gap-1">
+                                  {ann.title}
+                                  <ChevronRight className="h-3 w-3 inline animate-pulse" />
+                                </a>
+                              ) : (
+                                <span>{ann.title}</span>
+                              )}
+                              {ann.imageUrl && (
+                                <div className="mt-1 flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400 font-semibold">
+                                  <span>Image:</span>
+                                  <a href={ann.imageUrl} target="_blank" rel="noopener noreferrer" className="underline truncate max-w-[200px] inline-block font-normal">
+                                    {ann.imageUrl}
+                                  </a>
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-xs">{ann.type}</span>
+                            </td>
+                            <td className="py-3 px-4 font-semibold text-[11px] text-slate-500 dark:text-slate-400">{ann.date}</td>
+                            <td className="py-3 px-4 text-right flex items-center justify-end gap-2">
+                              <button
+                                onClick={() => handleOpenEditAnnouncement(ann)}
+                                className="text-[#1e4e79] hover:text-[#1e4e79] dark:text-blue-400 dark:hover:text-blue-300 font-bold bg-blue-50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                onClick={() => {
+                                  deleteNotice(ann.id);
+                                  showToast('Announcement deleted successfully.');
+                                }}
+                                className="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 font-bold bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/30 hover:bg-red-100 dark:hover:bg-red-950/40 transition px-2.5 py-1.5 rounded cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td colSpan={4} className="py-8 text-center text-slate-500 dark:text-slate-400 font-semibold italic">
+                            No matching announcements found.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* EDIT ANNOUNCEMENT MODAL OVERLAY */}
+          {editingAnnouncement && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto font-sans">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg max-w-2xl w-full p-6 shadow-2xl relative space-y-5 animate-in fade-in zoom-in-95 duration-200">
+                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="h-8 w-8 rounded-md bg-[#1e4e79] text-white flex items-center justify-center">
+                      <Megaphone className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <h3 className="font-semibold text-sm text-slate-900 dark:text-white">Edit Announcement</h3>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">Update banner image, text content, publish date, or link</p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setEditingAnnouncement(null)}
+                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1.5 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!editAnnTitle.trim()) return;
+                    editNotice(
+                      editingAnnouncement.id,
+                      editAnnTitle.trim(),
+                      editAnnType.trim() || 'PROMOTION',
+                      editAnnCategory,
+                      editAnnDate,
+                      editAnnUrl.trim() || undefined,
+                      undefined,
+                      editAnnImageUrl.trim() || undefined,
+                      editAnnTitleHi.trim() || undefined
+                    );
+                    setEditingAnnouncement(null);
+                    showToast('Announcement updated successfully!');
+                  }}
+                  className="space-y-4 text-xs"
+                >
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                        Announcement Type / Tag
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editAnnType}
+                        onChange={(e) => setEditAnnType(e.target.value)}
+                        placeholder="PROMOTION, ALERT, NEWS"
+                        className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] font-semibold"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                        Publish Date
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={editAnnDate}
+                        onChange={(e) => setEditAnnDate(e.target.value)}
+                        className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] cursor-pointer font-semibold"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                        Details Link / URL (Optional)
+                      </label>
+                      <input
+                        type="url"
+                        value={editAnnUrl}
+                        onChange={(e) => setEditAnnUrl(e.target.value)}
+                        placeholder="https://example.com/details"
+                        className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] font-semibold"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                      Image URL / Banner (Optional)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={editAnnImageUrl}
+                        onChange={(e) => setEditAnnImageUrl(e.target.value)}
+                        placeholder="https://example.com/banner.png or upload image"
+                        className="flex-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] font-semibold"
+                      />
+                      <input
+                        type="file"
+                        accept="image/*"
+                        id="edit-announcement-banner-upload"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          setIsUploadingEditAnnBanner(true);
+                          const url = await uploadFileToTigrisDirect(file);
+                          if (url) {
+                            setEditAnnImageUrl(url);
+                            showToast("Banner uploaded successfully to Tigris!");
+                          }
+                          setIsUploadingEditAnnBanner(false);
+                        }}
+                      />
+                      <label
+                        htmlFor={isUploadingEditAnnBanner ? undefined : "edit-announcement-banner-upload"}
+                        className={`bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition inline-flex items-center gap-1.5 shrink-0 ${
+                          isUploadingEditAnnBanner ? "opacity-50 cursor-not-allowed pointer-events-none" : "cursor-pointer"
+                        }`}
+                      >
+                        <Upload className={`h-3.5 w-3.5 ${isUploadingEditAnnBanner ? "" : ""}`} />
+                        {isUploadingEditAnnBanner ? "Uploading..." : "Upload Banner"}
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                        Announcement Content (English)
+                      </label>
+                      <textarea
+                        required
+                        value={editAnnTitle}
+                        onChange={(e) => setEditAnnTitle(e.target.value)}
+                        placeholder="Type announcement description content in English..."
+                        rows={4}
+                        className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] resize-none font-medium"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-400 dark:text-slate-500 mb-2">
+                        Announcement Content (Hindi)
+                      </label>
+                      <textarea
+                        value={editAnnTitleHi}
+                        onChange={(e) => setEditAnnTitleHi(e.target.value)}
+                        placeholder="घोषणा हिन्दी में दर्ज करें (वैकल्पिक)..."
+                        rows={4}
+                        className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] resize-none font-medium"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setEditingAnnouncement(null)}
+                      className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer text-xs"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-6 py-2 rounded-lg bg-[#1e4e79] hover:bg-[#163c5e] text-white font-bold transition shadow-md cursor-pointer text-xs"
+                    >
+                      Save Changes
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+                    {/* TAB: TESTIMONIALS MANAGER */}
+          {activeTab === 'testimonials' && hasTabAccess('testimonials') && (
+            <div className="space-y-8 animate-in fade-in duration-200">
+              {/* Testimonial Creation Form */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-lg shadow-sm">
+                <h3 className="font-semibold text-xs text-slate-900 dark:text-white mb-6 flex items-center gap-2">
+                  <PlusCircle className="h-4.5 w-4.5 text-[#1e4e79]" /> Create New Topper Testimonial
+                </h3>
+
+                <form onSubmit={handleAddTestimonialSubmit} className="space-y-6">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-2">Topper Student Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={testiName}
+                        onChange={(e) => setTestiName(e.target.value)}
+                        placeholder="e.g. Rahul Sharma"
+                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-2">Exam & Selection Title</label>
+                      <input
+                        type="text"
+                        required
+                        value={testiExam}
+                        onChange={(e) => setTestiExam(e.target.value)}
+                        placeholder="e.g. SSC CGL 2025 (Selected: Excise Inspector)"
+                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-2">Student Initials (Optional)</label>
+                      <input
+                        type="text"
+                        value={testiInitials}
+                        onChange={(e) => setTestiInitials(e.target.value)}
+                        placeholder="e.g. RS (Auto-falls back to first letters)"
+                        maxLength={2}
+                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-2">Background Gradient Scheme</label>
+                      <select
+                        value={testiGradient}
+                        onChange={(e) => setTestiGradient(e.target.value)}
+                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79] cursor-pointer"
+                      >
+                        <option value="from-blue-600 to-cyan-500">Ocean Blue (Blue to Cyan)</option>
+                        <option value="from-purple-600 to-pink-500">Neon Orchid (Purple to Pink)</option>
+                        <option value="from-orange-600 to-amber-500">Sunset Fire (Orange to Amber)</option>
+                        <option value="from-emerald-600 to-teal-500">Forest Vitality (Emerald to Teal)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-2">Topper Photo (Optional)</label>
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handlePhotoUpload}
+                          className="hidden"
+                          id="topper-photo-upload"
+                        />
+                        <label
+                          htmlFor={isUploadingPhoto ? undefined : "topper-photo-upload"}
+                          className={`bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-4 py-2.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition inline-flex items-center gap-2 ${
+                            isUploadingPhoto ? "opacity-50 cursor-not-allowed pointer-events-none" : "cursor-pointer"
+                          }`}
+                        >
+                          <Upload className={`h-4 w-4 ${isUploadingPhoto ? "" : ""}`} /> 
+                          {isUploadingPhoto ? "Uploading..." : "Choose Photo"}
+                        </label>
+                        {isUploadingPhoto ? (
+                          <span className="text-xs text-[#1e4e79] font-semibold animate-pulse">Uploading to Tigris...</span>
+                        ) : testiPhotoUrl ? (
+                          <div className="flex items-center gap-2">
+                            <img src={testiPhotoUrl} alt="Topper preview" className="h-10 w-10 rounded-full object-cover border border-slate-200 dark:border-slate-800 shadow" />
+                            <button
+                              type="button"
+                              onClick={() => setTestiPhotoUrl('')}
+                              className="text-red-500 text-xs hover:underline font-bold"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400 font-semibold">No photo selected (initials placeholder will be used)</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-2">Topper Quote / Message Text (English)</label>
+                      <textarea
+                        required
+                        value={testiQuote}
+                        onChange={(e) => setTestiQuote(e.target.value)}
+                        placeholder="e.g. Testbook Pass Pro mock sittings exactly models the live CBT screen. It was key to my success!"
+                        rows={3}
+                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-2">Topper Quote / Message Text (Hindi)</label>
+                      <textarea
+                        value={testiQuoteHi}
+                        onChange={(e) => setTestiQuoteHi(e.target.value)}
+                        placeholder="संदेश हिन्दी में दर्ज करें (वैकल्पिक)..."
+                        rows={3}
+                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#1e4e79]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end pt-3 border-t border-slate-100 dark:border-slate-800">
+                    <button
+                      type="submit"
+                      className="bg-[#1e4e79] hover:bg-[#163c5e] text-white px-5 py-3 rounded-md text-xs font-bold shadow-lg transition-all cursor-pointer"
+                    >
+                      Publish Testimonial
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              {/* Created Testimonials list table */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-6 shadow-sm">
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-6 border-b border-slate-100 dark:border-slate-800 mb-6">
+                  <div>
+                    <h3 className="font-semibold text-xs text-slate-900 dark:text-white">Active Testimonials Listing</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-semibold">Manage topper cards currently displayed in rotation on the home screen.</p>
+                  </div>
+
+                  <div className="relative w-full sm:w-64">
+                    <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-500" />
+                    <input
+                      type="text"
+                      value={testiSearch}
+                      onChange={(e) => setTestiSearch(e.target.value)}
+                      placeholder="Search testimonials..."
+                      className="w-full bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-lg pl-9 pr-4 py-2 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-slate-700"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-400 font-semibold text-xs">
+                        <th className="py-3 px-4">Topper Profile</th>
+                        <th className="py-3 px-4">Quote Message</th>
+                        <th className="py-3 px-4">Selection Detail</th>
+                        <th className="py-3 px-4 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {noticesList.filter(n => n.category === 'testimonial').filter(n => 
+                        n.title.toLowerCase().includes(testiSearch.toLowerCase()) ||
+                        n.type.toLowerCase().includes(testiSearch.toLowerCase())
+                      ).length > 0 ? (
+                        noticesList.filter(n => n.category === 'testimonial').filter(n => 
+                          n.title.toLowerCase().includes(testiSearch.toLowerCase()) ||
+                          n.type.toLowerCase().includes(testiSearch.toLowerCase())
+                        ).map((testi) => (
+                          <tr key={testi.id} className="border-b border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900/30 transition text-slate-800 dark:text-slate-300">
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-3">
+                                {testi.imageUrl ? (
+                                  <img src={testi.imageUrl} alt={testi.title} className="h-10 w-10 rounded-full object-cover border border-slate-200 dark:border-slate-800 shadow" />
+                                ) : (
+                                  <div className={`h-10 w-10 rounded-full bg-gradient-to-r ${testi.url || 'from-blue-600 to-cyan-500'} text-white flex items-center justify-center font-bold text-xs shadow-sm`}>
+                                    {testi.lastDate || testi.title.slice(0, 2).toUpperCase()}
+                                  </div>
+                                )}
+                                <div>
+                                  <h5 className="font-bold text-slate-900 dark:text-white text-xs">{testi.title}</h5>
+                                  <span className="text-[11px] text-slate-400 font-semibold">Initials: {testi.lastDate}</span>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 max-w-xs font-semibold text-slate-600 dark:text-slate-300 leading-normal truncate" title={testi.type}>
+                              "{testi.type}"
+                            </td>
+                            <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">{testi.date}</td>
+                            <td className="py-3 px-4 text-right">
+                              <button
+                                onClick={() => {
+                                  deleteNotice(testi.id);
+                                  showToast('Testimonial deleted successfully.');
+                                }}
+                                className="text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 font-bold bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/30 hover:bg-red-100 dark:hover:bg-red-950/40 transition px-2 py-1 rounded cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td colSpan={4} className="py-12 text-center text-slate-400 dark:text-slate-500 font-semibold italic">
+                            No custom testimonials configured in database. (Mock testimonials are active on the home screen as fallback).
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: DATABASE MONITOR */}
+          {activeTab === 'dbmonitor' && hasTabAccess('dbmonitor') && (
+            <div className="animate-in fade-in duration-200">
+              <DatabaseMonitor />
+            </div>
+          )}
+
+          {/* TAB: USER FEEDBACKS */}
+          {activeTab === 'feedback' && hasTabAccess('feedback') && (
+            <div className="animate-in fade-in duration-200 space-y-6">
+              {/* Header */}
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-xl font-semibold text-slate-900 dark:text-white">User Feedbacks & Ratings</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Monitor ratings and suggestions submitted by candidates upon test submission.</p>
+                </div>
+                <button
+                  onClick={fetchFeedbacks}
+                  disabled={loadingFeedbacks}
+                  className="flex items-center justify-center gap-2 bg-[#1e4e79] hover:bg-[#163c5e] text-white font-bold text-xs px-4 py-2.5 rounded-lg shadow-sm transition disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingFeedbacks ? 'animate-spin' : ''}`} />
+                  Refresh List
+                </button>
+              </div>
+
+              {/* Summary Stats Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-4 flex items-center justify-between shadow-sm">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-400">Total Feedback Submissions</p>
+                    <h4 className="text-2xl font-semibold text-slate-900 dark:text-white mt-1">{feedbacksList.length}</h4>
+                  </div>
+                  <div className="h-10 w-10 bg-blue-50 dark:bg-blue-950/40 rounded-lg flex items-center justify-center text-[#1e4e79]">
+                    <MessageSquare className="h-5 w-5" />
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-4 flex items-center justify-between shadow-sm">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-400">Average Platform Rating</p>
+                    <h4 className="text-2xl font-semibold text-amber-500 mt-1">
+                      {feedbacksList.length > 0 
+                        ? (feedbacksList.reduce((sum, f) => sum + f.platformRating, 0) / feedbacksList.length).toFixed(1)
+                        : "0.0"} <span className="text-sm text-amber-400">★</span>
+                    </h4>
+                  </div>
+                  <div className="h-10 w-10 bg-amber-50 dark:bg-amber-950/40 rounded-lg flex items-center justify-center text-amber-500">
+                    <Award className="h-5 w-5" />
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-4 flex items-center justify-between shadow-sm">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-400">Average Exam Experience</p>
+                    <h4 className="text-2xl font-semibold text-emerald-500 mt-1">
+                      {feedbacksList.length > 0 
+                        ? (feedbacksList.reduce((sum, f) => sum + f.examRating, 0) / feedbacksList.length).toFixed(1)
+                        : "0.0"} <span className="text-sm text-emerald-400">★</span>
+                    </h4>
+                  </div>
+                  <div className="h-10 w-10 bg-emerald-50 dark:bg-emerald-950/40 rounded-lg flex items-center justify-center text-emerald-500">
+                    <CheckCircle2 className="h-5 w-5" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Feedbacks Table Grid */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800">
+                        <th className="py-3.5 px-4 text-xs font-bold text-slate-500 dark:text-slate-400">Candidate / Date</th>
+                        <th className="py-3.5 px-4 text-xs font-bold text-slate-500 dark:text-slate-400">Mock Test</th>
+                        <th className="py-3.5 px-4 text-xs font-bold text-slate-500 dark:text-slate-400">Source</th>
+                        <th className="py-3.5 px-4 text-xs font-bold text-slate-500 dark:text-slate-400">App/Web Rating</th>
+                        <th className="py-3.5 px-4 text-xs font-bold text-slate-500 dark:text-slate-400">Exam Rating</th>
+                        <th className="py-3.5 px-4 text-xs font-bold text-slate-500 dark:text-slate-400">Written Feedback</th>
+                        <th className="py-3.5 px-4 text-xs font-bold text-slate-500 dark:text-slate-400 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {loadingFeedbacks ? (
+                        <tr>
+                          <td colSpan={7} className="py-24 text-center">
+                            <div className="inline-block animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-[#1e4e79] mb-3"></div>
+                            <p className="text-xs text-slate-400 font-bold">Loading feedbacks data...</p>
+                          </td>
+                        </tr>
+                      ) : feedbacksList.length > 0 ? (
+                        feedbacksList.map((f) => (
+                          <tr key={f.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors">
+                            <td className="py-4 px-4">
+                              <p className="font-semibold text-xs text-slate-800 dark:text-slate-200">{f.userFullName || 'Anonymous'}</p>
+                              <p className="text-xs text-slate-400 font-semibold mt-0.5">{f.userEmail}</p>
+                              <p className="text-[11px] text-slate-400 font-medium mt-1 font-sans">
+                                {new Date(f.createdAt).toLocaleString()}
+                              </p>
+                            </td>
+                            <td className="py-4 px-4 max-w-[200px]">
+                              <p className="font-bold text-xs text-slate-800 dark:text-slate-200 truncate">{f.testTitle}</p>
+                              <p className="text-[11px] text-slate-400 font-mono mt-0.5 truncate">{f.testId}</p>
+                            </td>
+                            <td className="py-4 px-4">
+                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                f.source === 'app'
+                                  ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300'
+                                  : 'bg-blue-100 text-[#1e4e79] dark:bg-blue-900/30 dark:text-blue-300'
+                              }`}>
+                                {f.source === 'app' ? 'App' : 'Web'}
+                              </span>
+                            </td>
+                            <td className="py-4 px-4">
+                              <div className="flex gap-0.5 text-amber-500 text-sm">
+                                {[1, 2, 3, 4, 5].map((s) => (
+                                  <span key={s} className={s <= f.platformRating ? 'text-amber-400' : 'text-slate-200 dark:text-slate-700'}>★</span>
+                                ))}
+                              </div>
+                              <span className="text-[11px] font-bold text-slate-500 mt-1 block">Rating: {f.platformRating}/5</span>
+                            </td>
+                            <td className="py-4 px-4">
+                              <div className="flex gap-0.5 text-emerald-500 text-sm">
+                                {[1, 2, 3, 4, 5].map((s) => (
+                                  <span key={s} className={s <= f.examRating ? 'text-emerald-400' : 'text-slate-200 dark:text-slate-700'}>★</span>
+                                ))}
+                              </div>
+                              <span className="text-[11px] font-bold text-slate-500 mt-1 block">Rating: {f.examRating}/5</span>
+                            </td>
+                            <td className="py-4 px-4">
+                              {f.feedbackText ? (
+                                <div className="bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-2.5 rounded-lg max-w-sm">
+                                  <p className="text-xs text-slate-700 dark:text-slate-300 font-medium whitespace-pre-line leading-relaxed">
+                                    {f.feedbackText}
+                                  </p>
+                                </div>
+                              ) : (
+                                <span className="text-xs text-slate-400 italic">No comment provided</span>
+                              )}
+                            </td>
+                            <td className="py-4 px-4 text-right">
+                              <button
+                                onClick={() => deleteFeedback(f.id)}
+                                className="inline-flex items-center gap-1 bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-950/20 dark:hover:bg-red-900/30 dark:text-red-400 font-semibold text-[11px] px-2 py-1 rounded-lg transition shadow-sm cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                Delete
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td colSpan={7} className="py-16 text-center text-slate-400 dark:text-slate-500 font-semibold italic">
+                            No feedbacks or ratings submitted by users yet.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: TEST ATTEMPT LOGS */}
+          {activeTab === 'attempts' && hasTabAccess('attempts') && (
+            <div className="animate-in fade-in duration-200 space-y-6">
+              {/* Header */}
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-xl font-semibold text-slate-900 dark:text-white">Test Attempt Logs</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Monitor ongoing, completed, and auto-submitted mock test sittings across all platforms.</p>
+                </div>
+                <button
+                  onClick={fetchAttempts}
+                  disabled={loadingAttempts}
+                  className="flex items-center justify-center gap-2 bg-[#1e4e79] hover:bg-[#163c5e] text-white font-bold text-xs px-4 py-2.5 rounded-lg shadow-sm transition disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingAttempts ? 'animate-spin' : ''}`} />
+                  Refresh List
+                </button>
+              </div>
+
+              {/* Summary Stats Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-4 flex items-center justify-between shadow-sm">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-400">Total Attempts</p>
+                    <h4 className="text-2xl font-semibold text-slate-900 dark:text-white mt-1">{attemptsList.length}</h4>
+                  </div>
+                  <div className="h-10 w-10 bg-blue-50 dark:bg-blue-950/40 rounded-lg flex items-center justify-center text-[#1e4e79]">
+                    <TrendingUp className="h-5 w-5" />
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-4 flex items-center justify-between shadow-sm">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-400">Mobile App Attempts</p>
+                    <h4 className="text-2xl font-semibold text-violet-600 dark:text-violet-400 mt-1">
+                      {attemptsList.filter(a => a.source === 'app').length}
+                    </h4>
+                  </div>
+                  <div className="h-10 w-10 bg-violet-50 dark:bg-violet-950/40 rounded-lg flex items-center justify-center text-violet-500">
+                    <Layers className="h-5 w-5" />
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-4 flex items-center justify-between shadow-sm">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-400">Desktop Web Attempts</p>
+                    <h4 className="text-2xl font-semibold text-emerald-600 dark:text-emerald-400 mt-1">
+                      {attemptsList.filter(a => a.source === 'web').length}
+                    </h4>
+                  </div>
+                  <div className="h-10 w-10 bg-emerald-50 dark:bg-emerald-950/40 rounded-lg flex items-center justify-center text-emerald-500">
+                    <Globe className="h-5 w-5" />
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-4 flex items-center justify-between shadow-sm">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-400">Mobile Web Attempts</p>
+                    <h4 className="text-2xl font-semibold text-amber-600 dark:text-amber-400 mt-1">
+                      {attemptsList.filter(a => a.source === 'mobile_web').length}
+                    </h4>
+                  </div>
+                  <div className="h-10 w-10 bg-amber-50 dark:bg-amber-950/40 rounded-lg flex items-center justify-center text-amber-500">
+                    <Users className="h-5 w-5" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Filters Bar */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-4 shadow-sm flex flex-col md:flex-row gap-4 items-center justify-between">
+                {/* Search Bar */}
+                <div className="relative w-full md:w-96">
+                  <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
+                    <Search className="h-4 w-4" />
+                  </span>
+                  <input
+                    type="text"
+                    placeholder="Search candidate name, email, code or test..."
+                    value={attemptsSearch}
+                    onChange={(e) => {
+                      setAttemptsSearch(e.target.value);
+                      setAttemptsPage(1);
+                    }}
+                    className="w-full pl-9 pr-4 py-2 border border-slate-200 dark:border-slate-800 rounded-lg text-xs bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-[#1e4e79] font-medium"
+                  />
+                </div>
+
+                {/* Filters Group */}
+                <div className="flex flex-wrap gap-3 w-full md:w-auto justify-end items-center">
+                  {/* Platform Filter */}
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-400">Platform:</span>
+                    <select
+                      value={attemptsPlatformFilter}
+                      onChange={(e: any) => {
+                        setAttemptsPlatformFilter(e.target.value);
+                        setAttemptsPage(1);
+                      }}
+                      className="border border-slate-200 dark:border-slate-800 rounded-lg text-xs py-1.5 px-3 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 font-bold focus:outline-none cursor-pointer"
+                    >
+                      <option value="all">All Platforms</option>
+                      <option value="web">Website (Desktop)</option>
+                      <option value="app">Mobile App</option>
+                      <option value="mobile_web">Website (Mobile View)</option>
+                    </select>
+                  </div>
+
+                  {/* Status Filter */}
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-400">Status:</span>
+                    <select
+                      value={attemptsStatusFilter}
+                      onChange={(e: any) => {
+                        setAttemptsStatusFilter(e.target.value);
+                        setAttemptsPage(1);
+                      }}
+                      className="border border-slate-200 dark:border-slate-800 rounded-lg text-xs py-1.5 px-3 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 font-bold focus:outline-none cursor-pointer"
+                    >
+                      <option value="all">All Statuses</option>
+                      <option value="COMPLETED">Completed</option>
+                      <option value="ONGOING">Ongoing</option>
+                      <option value="AUTO_SUBMITTED">Auto Submitted</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Attempt Logs Table with Pagination */}
+              {(() => {
+                const filteredAttempts = attemptsList.filter((a) => {
+                  const userName = a.user?.fullName || '';
+                  const userEmail = a.user?.email || '';
+                  const userCode = a.user?.candidateCode || '';
+                  const testTitle = a.mockTest?.title || '';
+                  const subCategoryName = a.mockTest?.testSeries?.exam?.name || getExamSubCategoryName(a.mockTestId) || '';
+
+                  const userMatches = !attemptsSearch || 
+                    userName.toLowerCase().includes(attemptsSearch.toLowerCase()) ||
+                    userEmail.toLowerCase().includes(attemptsSearch.toLowerCase()) ||
+                    userCode.toLowerCase().includes(attemptsSearch.toLowerCase()) ||
+                    testTitle.toLowerCase().includes(attemptsSearch.toLowerCase()) ||
+                    subCategoryName.toLowerCase().includes(attemptsSearch.toLowerCase());
+                  
+                  const platformMatches = attemptsPlatformFilter === 'all' || a.source === attemptsPlatformFilter;
+                  const statusMatches = attemptsStatusFilter === 'all' || a.status === attemptsStatusFilter;
+                  
+                  return userMatches && platformMatches && statusMatches;
+                });
+
+                const totalPages = attemptsPageSize === -1 ? 1 : Math.ceil(filteredAttempts.length / attemptsPageSize) || 1;
+                const paginatedAttempts = attemptsPageSize === -1 
+                  ? filteredAttempts 
+                  : filteredAttempts.slice((attemptsPage - 1) * attemptsPageSize, attemptsPage * attemptsPageSize);
+
+                return (
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800">
+                            <th className="py-3.5 px-4 text-xs font-bold text-slate-500 dark:text-slate-400">Candidate details</th>
+                            <th className="py-3.5 px-4 text-xs font-bold text-slate-500 dark:text-slate-400">Mock Test Details</th>
+                            <th className="py-3.5 px-4 text-xs font-bold text-slate-500 dark:text-slate-400">Platform</th>
+                            <th className="py-3.5 px-4 text-xs font-bold text-slate-500 dark:text-slate-400">Start / End Time</th>
+                            <th className="py-3.5 px-4 text-xs font-bold text-slate-500 dark:text-slate-400">Attempt Stats</th>
+                            <th className="py-3.5 px-4 text-xs font-bold text-slate-500 dark:text-slate-400">Status</th>
+                            <th className="py-3.5 px-4 text-xs font-bold text-slate-500 dark:text-slate-400 text-right">Actions / Analysis</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {loadingAttempts ? (
+                            <tr>
+                              <td colSpan={7} className="py-24 text-center">
+                                <div className="inline-block animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-[#1e4e79] mb-3"></div>
+                                <p className="text-xs text-slate-400 font-bold">Loading test attempt logs...</p>
+                              </td>
+                            </tr>
+                          ) : filteredAttempts.length === 0 ? (
+                            <tr>
+                              <td colSpan={7} className="py-16 text-center text-slate-400 dark:text-slate-500 font-semibold italic">
+                                No test attempts found matching current search and filters.
+                              </td>
+                            </tr>
+                          ) : (
+                            paginatedAttempts.map((a) => (
+                              <tr key={a.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors">
+                                {/* Candidate Details */}
+                                <td className="py-4 px-4">
+                                  <p className="font-semibold text-xs text-slate-800 dark:text-slate-200">{a.user?.fullName || 'Unknown'}</p>
+                                  <p className="text-xs text-slate-400 font-semibold mt-0.5">{a.user?.email || 'N/A'}</p>
+                                  <div className="flex gap-2 mt-1">
+                                    <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">
+                                      {a.user?.candidateCode || 'No Code'}
+                                    </span>
+                                    {a.user?.mobile && (
+                                      <span className="text-[11px] font-sans text-slate-500 dark:text-slate-400">
+                                        {a.user.mobile}
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+
+                                {/* Mock Test Details */}
+                                <td className="py-4 px-4 max-w-[240px]">
+                                  {(() => {
+                                    const subCategoryName = a.mockTest?.testSeries?.exam?.name || getExamSubCategoryName(a.mockTestId);
+                                    return (
+                                      <div className="flex flex-col gap-1">
+                                        {subCategoryName && (
+                                          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#1e4e79] dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 px-1.5 py-0.5 rounded border border-blue-100 dark:border-blue-900/40 w-fit max-w-full truncate" title={subCategoryName}>
+                                            {subCategoryName}
+                                          </span>
+                                        )}
+                                        <p className="font-bold text-xs text-slate-800 dark:text-slate-200 truncate" title={a.mockTest?.title || 'Unknown Test'}>
+                                          {a.mockTest?.title || 'Unknown Test'}
+                                        </p>
+                                        <p className="text-[11px] text-slate-400 font-mono truncate">{a.mockTestId}</p>
+                                      </div>
+                                    );
+                                  })()}
+                                </td>
+
+                                {/* Platform Source */}
+                                <td className="py-4 px-4">
+                                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                                    a.source === 'app'
+                                      ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300'
+                                      : a.source === 'mobile_web'
+                                      ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
+                                      : 'bg-blue-100 text-[#1e4e79] dark:bg-blue-900/30 dark:text-blue-300'
+                                  }`}>
+                                    {a.source === 'app' ? 'Mobile App' : a.source === 'mobile_web' ? 'Web Mobile' : 'Desktop Web'}
+                                  </span>
+                                </td>
+
+                                {/* Start / End Time */}
+                                <td className="py-4 px-4">
+                                  <p className="text-xs text-slate-700 dark:text-slate-300 font-medium">
+                                    {new Date(a.startedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                                  </p>
+                                  {a.completedAt ? (
+                                    <p className="text-[11px] text-slate-400 font-medium mt-0.5">
+                                      Ended: {new Date(a.completedAt).toLocaleString('en-IN', { timeStyle: 'short' })}
+                                    </p>
+                                  ) : (
+                                    <p className="text-[11px] text-slate-400 dark:text-slate-500 font-semibold italic mt-0.5 animate-pulse text-amber-500">
+                                      Active session...
+                                    </p>
+                                  )}
+                                </td>
+
+                                {/* Stats */}
+                                <td className="py-4 px-4">
+                                  {a.status === 'ONGOING' ? (
+                                    <div className="space-y-0.5">
+                                      <p className="text-xs text-slate-500 font-bold">Remaining time:</p>
+                                      <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">{formatExactTime(a.remainingSeconds)}</p>
+                                      {a.violationsCount > 0 && (
+                                        <span className="text-[11px] bg-red-100 text-red-700 dark:bg-red-950/20 dark:text-red-400 font-semibold px-1 rounded">
+                                          Violations: {a.violationsCount}
+                                        </span>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <div className="space-y-0.5">
+                                      <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                                        Score: <span className="text-[#1e4e79] dark:text-blue-400">{a.finalScore ?? 0}</span> / {a.mockTest?.maxMarks || 200}
+                                      </p>
+                                      <p className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold">
+                                        Accuracy: {a.accuracyPercentage ?? 0}% | Time: {formatExactTime(computeExactTimeSpent(a))}
+                                      </p>
+                                      {a.violationsCount > 0 && (
+                                        <span className="text-[11px] bg-red-100 text-red-700 dark:bg-red-950/20 dark:text-red-400 font-semibold px-1 rounded">
+                                          Violations: {a.violationsCount}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </td>
+
+                                {/* Status */}
+                                <td className="py-4 px-4">
+                                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                    a.status === 'COMPLETED'
+                                      ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
+                                      : a.status === 'AUTO_SUBMITTED'
+                                      ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
+                                      : 'bg-blue-100 text-[#1e4e79] dark:bg-blue-900/30 dark:text-blue-300 animate-pulse'
+                                  }`}>
+                                    {a.status}
+                                  </span>
+                                </td>
+
+                                {/* Actions / Analysis */}
+                                <td className="py-4 px-4 text-right">
+                                  <div className="flex items-center justify-end">
+                                    <button
+                                      onClick={() => setSelectedAnalysisSessionId(a.id)}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#1e4e79] hover:bg-[#163c5e] text-white text-xs font-bold rounded-lg shadow-sm transition cursor-pointer"
+                                      title="View Candidate Test Analysis & Question Attempts"
+                                    >
+                                      <BarChart2 className="h-3.5 w-3.5" />
+                                      <span>Analysis</span>
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Pagination Footer */}
+                    {!loadingAttempts && filteredAttempts.length > 0 && (
+                      <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+                        <div className="text-slate-500 dark:text-slate-400 font-medium">
+                          Showing{' '}
+                          <span className="font-bold text-slate-700 dark:text-slate-200">
+                            {attemptsPageSize === -1 ? 1 : Math.min((attemptsPage - 1) * attemptsPageSize + 1, filteredAttempts.length)}
+                          </span>{' '}
+                          to{' '}
+                          <span className="font-bold text-slate-700 dark:text-slate-200">
+                            {attemptsPageSize === -1 ? filteredAttempts.length : Math.min(attemptsPage * attemptsPageSize, filteredAttempts.length)}
+                          </span>{' '}
+                          of <span className="font-bold text-slate-700 dark:text-slate-200">{filteredAttempts.length}</span> attempts
+                          {filteredAttempts.length < attemptsList.length && (
+                            <span className="text-slate-400 font-normal"> (filtered from {attemptsList.length} total)</span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                            <span>Per page:</span>
+                            <select
+                              value={attemptsPageSize}
+                              onChange={(e) => {
+                                setAttemptsPageSize(Number(e.target.value));
+                                setAttemptsPage(1);
+                              }}
+                              className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
+                            >
+                              <option value={25}>25</option>
+                              <option value={50}>50</option>
+                              <option value={100}>100</option>
+                              <option value={-1}>All</option>
+                            </select>
+                          </div>
+
+                          {attemptsPageSize !== -1 && totalPages > 1 && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={() => setAttemptsPage(p => Math.max(1, p - 1))}
+                                disabled={attemptsPage === 1}
+                                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed font-bold transition cursor-pointer"
+                              >
+                                Prev
+                              </button>
+                              <span className="px-2 text-xs font-bold text-slate-600 dark:text-slate-400">
+                                {attemptsPage} / {totalPages}
+                              </span>
+                              <button
+                                onClick={() => setAttemptsPage(p => Math.min(totalPages, p + 1))}
+                                disabled={attemptsPage === totalPages}
+                                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed font-bold transition cursor-pointer"
+                              >
+                                Next
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {/* SUGGESTION BOX TAB CONTENT */}
+          {activeTab === 'suggestions' && (
+            <div className="space-y-6 animate-in fade-in duration-200">
+              {/* Top Bar / Header */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="p-3 bg-amber-500/10 text-amber-500 rounded-lg">
+                    <Lightbulb className="h-6 w-6" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                      Suggestion Box / सुझाव पेटिका
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 font-semibold mt-0.5">
+                      User suggestions, feature requests, and feedback submitted to MockTest Hub Team
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  onClick={fetchSuggestions}
+                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 rounded-md text-xs font-semibold flex items-center gap-2 transition cursor-pointer self-start md:self-auto"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  <span>Refresh Suggestions</span>
+                </button>
+              </div>
+
+              {/* Metric Cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 shadow-sm flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-400">Total Suggestions</p>
+                    <p className="text-2xl font-semibold text-slate-900 dark:text-white mt-1">{suggestionsList.length}</p>
+                  </div>
+                  <div className="p-3 bg-blue-50 dark:bg-blue-950/30 text-[#1e4e79] rounded-md">
+                    <Lightbulb className="h-5 w-5" />
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 shadow-sm flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-semibold text-amber-500">Pending (New)</p>
+                    <p className="text-2xl font-semibold text-amber-600 dark:text-amber-400 mt-1">
+                      {suggestionsList.filter(s => s.status === 'PENDING').length}
+                    </p>
+                  </div>
+                  <div className="p-3 bg-amber-50 dark:bg-amber-950/30 text-amber-600 rounded-md">
+                    <AlertCircle className="h-5 w-5" />
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 shadow-sm flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-semibold text-[#1e4e79]">Reviewed</p>
+                    <p className="text-2xl font-semibold text-[#1e4e79] dark:text-blue-400 mt-1">
+                      {suggestionsList.filter(s => s.status === 'REVIEWED').length}
+                    </p>
+                  </div>
+                  <div className="p-3 bg-blue-50 dark:bg-blue-950/30 text-[#1e4e79] rounded-md">
+                    <CheckCircle2 className="h-5 w-5" />
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 shadow-sm flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-semibold text-emerald-500">Resolved</p>
+                    <p className="text-2xl font-semibold text-emerald-600 dark:text-emerald-400 mt-1">
+                      {suggestionsList.filter(s => s.status === 'RESOLVED').length}
+                    </p>
+                  </div>
+                  <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 rounded-md">
+                    <Award className="h-5 w-5" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Filter & Search Controls */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
+                {/* Search Input */}
+                <div className="relative w-full md:w-80">
+                  <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+                  <input
+                    type="text"
+                    value={suggestionSearch}
+                    onChange={(e) => setSuggestionSearch(e.target.value)}
+                    placeholder="Search by name, email, keyword..."
+                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md pl-10 pr-4 py-2 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-[#1e4e79]"
+                  />
+                </div>
+
+                {/* Filter Tabs */}
+                <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                  {(['ALL', 'PENDING', 'REVIEWED', 'RESOLVED'] as const).map((status) => (
+                    <button
+                      key={status}
+                      onClick={() => setSuggestionStatusFilter(status)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                        suggestionStatusFilter === status
+                          ? 'bg-[#1e4e79] text-white shadow-sm'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200'
+                      }`}
+                    >
+                      {status === 'ALL' ? 'All Status' : status}
+                    </button>
+                  ))}
+
+                  <select
+                    value={suggestionCategoryFilter}
+                    onChange={(e) => setSuggestionCategoryFilter(e.target.value)}
+                    className="bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md px-3 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none"
+                  >
+                    <option value="ALL">All Categories</option>
+                    <option value="General">General</option>
+                    <option value="New Exam Request">New Exam Request</option>
+                    <option value="Feature Request">Feature Request</option>
+                    <option value="UI/UX Improvement">UI/UX Improvement</option>
+                    <option value="Bug Report">Bug Report</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Suggestions List */}
+              <div className="space-y-4">
+                {(() => {
+                  let filtered = suggestionsList.filter((s) => {
+                    if (suggestionStatusFilter !== 'ALL' && s.status !== suggestionStatusFilter) return false;
+                    if (suggestionCategoryFilter !== 'ALL' && s.category !== suggestionCategoryFilter) return false;
+                    if (suggestionSearch.trim()) {
+                      const q = suggestionSearch.toLowerCase().trim();
+                      const nameMatch = (s.name || '').toLowerCase().includes(q);
+                      const emailMatch = (s.email || '').toLowerCase().includes(q);
+                      const msgMatch = (s.message || '').toLowerCase().includes(q);
+                      const catMatch = (s.category || '').toLowerCase().includes(q);
+                      if (!nameMatch && !emailMatch && !msgMatch && !catMatch) return false;
+                    }
+                    return true;
+                  });
+
+                  if (filtered.length === 0) {
+                    return (
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-12 text-center text-slate-400 dark:text-slate-500">
+                        <Lightbulb className="h-10 w-10 mx-auto mb-3 text-slate-300 dark:text-slate-700" />
+                        <p className="font-bold text-sm text-slate-600 dark:text-slate-400">No suggestions found</p>
+                        <p className="text-xs mt-1">Try adjusting your filters or search query.</p>
+                      </div>
+                    );
+                  }
+
+                  return filtered.map((item) => (
+                    <div
+                      key={item.id}
+                      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 shadow-sm space-y-4 hover:border-slate-300 dark:hover:border-slate-700 transition-all"
+                    >
+                      {/* Header / Info Row */}
+                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+                        <div className="flex items-center gap-3">
+                          <div className="h-10 w-10 rounded-full bg-[#1e4e79] text-white font-semibold flex items-center justify-center text-sm shadow-md">
+                            {(item.name || item.email || 'U').slice(0, 1).toUpperCase()}
+                          </div>
+                          <div>
+                            <h4 className="font-semibold text-sm text-slate-900 dark:text-white">
+                              {item.name || 'Anonymous User'}
+                            </h4>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                              {item.email || 'No email provided'} {item.userId && `• User ID: ${item.userId}`}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {/* Platform Source Badge */}
+                          <span className={`text-xs font-semibold px-2.5 py-1 rounded-lg ${
+                            item.source === 'app'
+                              ? 'bg-purple-100 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 border border-purple-200 dark:border-purple-900/50'
+                              : item.source === 'mobile_web'
+                              ? 'bg-cyan-100 text-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-900/50'
+                              : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-900/50'
+                          }`}>
+                            {item.source === 'app' ? 'Mobile App' : item.source === 'mobile_web' ? 'Mobile Web' : 'Website'}
+                          </span>
+
+                          {/* Category Badge */}
+                          <span className="bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-900/50 text-xs font-semibold px-2.5 py-1 rounded-lg">
+                            {item.category || 'General'}
+                          </span>
+
+                          {/* Status Badge */}
+                          <span className={`text-xs font-semibold px-2.5 py-1 rounded-lg ${
+                            item.status === 'RESOLVED'
+                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                              : item.status === 'REVIEWED'
+                              ? 'bg-blue-100 text-[#1e4e79] dark:bg-blue-950/40 dark:text-blue-300'
+                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 animate-pulse'
+                          }`}>
+                            {item.status}
+                          </span>
+
+                          <span className="text-xs text-slate-400 font-mono">
+                            {new Date(item.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Suggestion Body */}
+                      <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-md border border-slate-100 dark:border-slate-800/60">
+                        <p className="text-xs text-slate-800 dark:text-slate-200 font-medium leading-relaxed whitespace-pre-wrap">
+                          {item.message}
+                        </p>
+                      </div>
+
+                      {/* Admin Reply Note if present */}
+                      {item.adminReply && (
+                        <div className="bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/40 p-3 rounded-md text-xs space-y-1">
+                          <p className="font-semibold text-xs text-[#1e4e79] dark:text-blue-400">
+                            Admin Note / Internal Action:
+                          </p>
+                          <p className="text-slate-700 dark:text-slate-300 font-medium">{item.adminReply}</p>
+                        </div>
+                      )}
+
+                      {/* Admin Action Buttons */}
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                        <div className="flex items-center gap-2">
+                          {item.status !== 'REVIEWED' && (
+                            <button
+                              onClick={() => handleUpdateSuggestionStatus(item.id, 'REVIEWED')}
+                              className="px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 text-[#1e4e79] dark:text-blue-300 font-semibold text-xs transition cursor-pointer border border-blue-200 dark:border-blue-900/50"
+                            >
+                              Mark Reviewed
+                            </button>
+                          )}
+
+                          {item.status !== 'RESOLVED' && (
+                            <button
+                              onClick={() => handleUpdateSuggestionStatus(item.id, 'RESOLVED')}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 text-emerald-600 dark:text-emerald-300 font-semibold text-xs transition cursor-pointer border border-emerald-200 dark:border-emerald-900/50"
+                            >
+                              Mark Resolved
+                            </button>
+                          )}
+
+                          <button
+                            onClick={() => {
+                              if (suggestionReplyingId === item.id) {
+                                setSuggestionReplyingId(null);
+                              } else {
+                                setSuggestionReplyingId(item.id);
+                                setSuggestionReplyText(item.adminReply || '');
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 font-semibold text-xs transition cursor-pointer"
+                          >
+                            {suggestionReplyingId === item.id ? 'Close Note' : 'Add Note'}
+                          </button>
+                        </div>
+
+                        <button
+                          onClick={() => handleDeleteSuggestion(item.id)}
+                          className="px-3 py-1.5 rounded-lg bg-red-50 dark:bg-red-950/30 hover:bg-red-100 text-red-600 dark:text-red-400 font-semibold text-xs transition cursor-pointer border border-red-200 dark:border-red-900/50 flex items-center gap-1.5"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+
+                      {/* Note input box */}
+                      {suggestionReplyingId === item.id && (
+                        <div className="pt-2 space-y-2 border-t border-slate-100 dark:border-slate-800">
+                          <textarea
+                            rows={2}
+                            value={suggestionReplyText}
+                            onChange={(e) => setSuggestionReplyText(e.target.value)}
+                            placeholder="Enter internal admin note or status update details..."
+                            className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md p-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#1e4e79]"
+                          />
+                          <button
+                            onClick={() => handleUpdateSuggestionStatus(item.id, item.status, suggestionReplyText)}
+                            className="px-4 py-1.5 bg-[#1e4e79] hover:bg-[#163c5e] text-white rounded-lg font-semibold text-xs transition cursor-pointer"
+                          >
+                            Save Note
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ));
+                })()}
+              </div>
+            </div>
+          )}
+
+          {/* TAB: CONTACT INQUIRIES */}
+          {activeTab === 'inquiries' && hasTabAccess('inquiries') && (
+            <InquiryManager showToast={showToast} />
+          )}
+
+          {/* TAB: EXAM INTEGRITY REVIEW (suspicious attempts) */}
+          {activeTab === 'platforms' && hasTabAccess('platforms') && (
+            <>
+              <PlatformManager showToast={showToast} />
+              <TargetExamsInsight />
+            </>
+          )}
+
+          {activeTab === 'integrity' && hasTabAccess('integrity') && (
+            <IntegrityManager showToast={showToast} />
+          )}
+
+          {/* TAB: MANAGE CONTACT & SOCIAL LINKS */}
+          {activeTab === 'contact_links' && hasTabAccess('contact_links') && (
+            <ContactLinksManager showToast={showToast} />
+          )}
+
+          {/* TAB: DOCUMENT LOCKER & GOOGLE DRIVE ANALYTICS */}
+          {activeTab === 'locker' && hasTabAccess('locker') && (
+            <DocumentLockerManager showToast={showToast} />
+          )}
+
+          {/* TAB: TYPING EXAMS & SIMULATOR */}
+          {activeTab === 'typing' && hasTabAccess('typing') && (
+            <TypingTestManager showToast={showToast} />
+          )}
+
+          {/* TAB: DEDICATED TYPING ATTEMPT LOGS */}
+          {activeTab === 'typing_attempts' && hasTabAccess('typing_attempts') && (
+            <TypingAttemptManager showToast={showToast} language={language} />
+          )}
+
+        </div>
+
+      </main>
+      </div>
+
+      {/* Mock Test Attempt Analysis & Question Attempts Modal */}
+      {selectedAnalysisSessionId && (
+        <AdminTestAnalysisModal
+          sessionId={selectedAnalysisSessionId}
+          onClose={() => setSelectedAnalysisSessionId(null)}
+          showToast={showToast}
+        />
+      )}
+
+      {/* Custom Confirmation Modal */}
+
+
+      {/* Custom Success Toast */}
+      {toastMessage && (
+        <div className="fixed bottom-6 right-6 z-50 bg-slate-950 border border-green-800 text-green-400 px-4 py-3 rounded-lg shadow-2xl flex items-center gap-2.5 text-xs font-bold animate-in slide-in-from-bottom duration-300">
+          <CheckCircle2 className="h-4 w-4 text-green-500" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
+    </div>
+  );
+}

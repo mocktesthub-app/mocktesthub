@@ -1,0 +1,14 @@
+{
+  "version": "1.0.3",
+  "releasedAt": "2026-10-22",
+  "files": {
+    "x64": {
+      "file": "MockTestHub_1.0.3_x64-setup.exe",
+      "size": 2008483
+    },
+    "arm64": {
+      "file": "MockTestHub_1.0.3_arm64-setup.exe",
+      "size": 1778809
+    }
+  }
+}

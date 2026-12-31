@@ -1,0 +1,11 @@
+{
+  "version": "2.2.9",
+  "versionCode": 120,
+  "releasedAt": "2026-12-30",
+  "key": "apps/android/MockTestHub_2.2.9.apk",
+  "file": "MockTestHub_2.2.9.apk",
+  "size": 45091578,
+  "minAndroid": "7.0",
+  "notes": "Updated typing test names and descriptions\nSmall fixes",
+  "minVersionCode": 0
+}

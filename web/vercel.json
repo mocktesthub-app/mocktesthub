@@ -1,0 +1,13 @@
+{
+  "regions": ["icn1"],
+  "crons": [
+    {
+      "path": "/api/cron/sync",
+      "schedule": "30 12 * * *"
+    },
+    {
+      "path": "/api/cron/cleanup-old-responses",
+      "schedule": "0 2 * * 0"
+    }
+  ]
+}

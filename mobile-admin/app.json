@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "MockTest Admin",
+    "slug": "mobile-admin",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.mocktesthub.admin"
+    },
+    "android": {
+      "package": "com.mocktesthub.admin",
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-image"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "af63c530-d176-4f2a-9ca6-c9ac48215975"
+      }
+    }
+  }
+}

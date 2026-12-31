@@ -1,0 +1,588 @@
+datasource db {
+  provider  = "postgresql"
+}
+
+
+
+generator client {
+  provider   = "prisma-client-js"
+  engineType = "library"
+}
+
+enum UserRole {
+  STUDENT
+  ADMIN
+  TEST_CREATOR
+  SUPPORT_TEAM
+  NOTICES_MANAGER
+  CONTENT_CREATOR
+}
+
+enum QuestionType {
+  MCQ
+  NUMERICAL
+  TRUE_FALSE
+}
+
+enum SessionStatus {
+  ONGOING
+  COMPLETED
+  AUTO_SUBMITTED
+  PAUSED
+}
+
+// 1. User Account Profile
+model User {
+  id                      String             @id @default(uuid())
+  email                   String             @unique
+  passwordHash            String
+  fullName                String
+  profilePhoto            String?
+  role                    UserRole           @default(STUDENT)
+  subscriptions           UserSubscription[]
+  testSessions            UserTestSession[]
+  createdAt               DateTime           @default(now())
+  updatedAt               DateTime           @updatedAt
+  candidateCode           String             @default("")
+  mobile                  String             @default("")
+  referralCode            String             @default("")
+  referredBy              String?
+  referralsCount          Int                @default(0)
+  subscriptionTier        String             @default("None")
+  subscriptionPurchasedAt String?
+  subscriptionExpiresAt   String?
+  isBlocked               Boolean            @default(false)
+  bookmarkedQuestions     Json?
+  coins                   Int                @default(0)
+  referralCoinsCredited   Boolean            @default(false)
+  currentSessionId        String?
+  otpCode                 String?
+  otpExpiresAt            DateTime?
+  supportMessages         SupportMessage[]
+  lastSeen                DateTime?
+  // Website tour: null = new user who has not finished the welcome tour yet
+  tourCompletedAt         DateTime?
+  // Notices page tour: null = not finished yet
+  noticesTourCompletedAt  DateTime?
+  // Test series page tour: null = not finished yet
+  testsTourCompletedAt    DateTime?
+  // Typing tests tour: null = not finished yet
+  typingTourCompletedAt   DateTime?
+  // Document locker tour: null = not finished yet
+  lockerTourCompletedAt   DateTime?
+  // Account/profile page tour: null = not finished yet
+  profileTourCompletedAt  DateTime?
+  lastPlatform            String?            @default("web")
+  trackedJobs             Json?
+  isLockerConnected       Boolean            @default(false)
+  googleDriveEmail        String?
+  googleDriveFolderId     String?
+  lockerPin               String?
+  lockerPinSetAt          DateTime?
+  lockerDocuments         LockerDocument[]
+
+  @@map("users")
+}
+
+// 2. Subscription Tiers (Testbook Pass Level)
+model SubscriptionTier {
+  id                String             @id @default(uuid())
+  name              String             @unique // e.g. "Testbook Pass", "Testbook Pass Pro"
+  price             Decimal            @db.Decimal(10, 2)
+  validityDays      Int
+  features          Json?              // Storage of array limits, dashboard configurations
+  userSubscriptions UserSubscription[]
+  mockTests         MockTest[]
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  @@map("subscription_tiers")
+}
+
+// 3. Mapping of User Subscriptions
+model UserSubscription {
+  id                String             @id @default(uuid())
+  userId            String
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tierId            String
+  tier              SubscriptionTier   @relation(fields: [tierId], references: [id], onDelete: Restrict)
+  startsAt          DateTime           @default(now())
+  expiresAt         DateTime
+  isActive          Boolean            @default(true)
+  createdAt         DateTime           @default(now())
+
+  @@map("user_subscriptions")
+}
+
+// 4. Course Categories (UPSC, Banking, SSC, Railways)
+model Category {
+  id                String             @id @default(uuid())
+  name              String             @unique
+  nameHi            String?            @default("")
+  logoUrl           String?
+  exams             Exam[]
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt @default(now())
+  orderIndex        Int                @default(0)
+  isPopular         Boolean            @default(false)
+  isPracticeSeries  Boolean            @default(false)
+  description       String             @default("")
+  countText         String             @default("")
+
+  @@map("categories")
+}
+
+// 5. Specific Exams (SSC CGL, Bank PO)
+model Exam {
+  id                String             @id @default(uuid())
+  categoryId        String
+  category          Category           @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  name              String
+  nameHi            String?            @default("")
+  testSeries        TestSeries[]
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt @default(now())
+  orderIndex        Int                @default(0)
+
+  @@map("exams")
+}
+
+// 6. Test Series Packages
+model TestSeries {
+  id                String             @id @default(uuid())
+  examId            String
+  exam              Exam               @relation(fields: [examId], references: [id], onDelete: Cascade)
+  title             String
+  titleHi           String?            @default("")
+  description       String?
+  mockTests         MockTest[]
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  orderIndex        Int                @default(0)
+
+  @@map("test_series")
+}
+
+// 7. Individual Mock Tests
+model MockTest {
+  id                  String             @id @default(uuid())
+  testSeriesId        String
+  testSeries          TestSeries         @relation(fields: [testSeriesId], references: [id], onDelete: Cascade)
+  title               String
+  titleHi             String?            @default("")
+  description         String?
+  durationMinutes     Int
+  passingCutoff       Float              @default(0.0)
+  requiredTierId      String?            // Null if free test
+  requiredTier        SubscriptionTier?  @relation(fields: [requiredTierId], references: [id], onDelete: SetNull)
+  sections            Section[]
+  sessions            UserTestSession[]
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  questionsCount      Int                @default(100)
+  maxMarks            Int                @default(200)
+  requiredTierName    String             @default("None")
+  customQuestions     Json?
+  hasSectionalTiming  Boolean            @default(false)
+  sectionalTimings    Json?
+  lockSectionOnSubmit Boolean            @default(false)
+  orderIndex          Int                @default(0)
+  positiveMarks       Float              @default(2.0)
+  negativeMarks       Float              @default(0.5)
+  testbookTotalUsers   Int                @default(0)
+  testbookTopperScore  Float              @default(0.0)
+  testbookAverageScore Float              @default(0.0)
+  testbookCutoffScore  Float              @default(0.0)
+
+  @@map("mock_tests")
+}
+
+// 8. Individual Sections per Mock Test
+model Section {
+  id                String             @id @default(uuid())
+  mockTestId        String
+  mockTest          MockTest           @relation(fields: [mockTestId], references: [id], onDelete: Cascade)
+  name              String
+  orderIndex        Int
+  positiveMarks     Float              @default(2.0)
+  negativeMarks     Float              @default(0.5)
+  questions         Question[]
+
+  @@unique([mockTestId, orderIndex])
+  @@map("sections")
+}
+
+// 9. Questions (Bilingual Support)
+model Question {
+  id                String                  @id @default(uuid())
+  sectionId         String
+  section           Section                 @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  type              QuestionType            @default(MCQ)
+  textEn            String
+  textHi            String
+  optionsEn         String[]                // Flat array of options (4 elements)
+  optionsHi         String[]                // Flat array of translated options (4 elements)
+  correctIndex      Int
+  explanationEn     String?
+  explanationHi     String?
+  imageUrl          String?
+  mathLatex         String?
+  orderIndex        Int
+  positiveMarks     Float?                  // Optional per-question override
+  negativeMarks     Float?                  // Optional per-question override
+  createdAt         DateTime                @default(now())
+
+  @@unique([sectionId, orderIndex])
+  @@map("questions")
+}
+
+// 10. User Mock Test Sitting Session
+model UserTestSession {
+  id                         String                  @id @default(uuid())
+  userId                     String
+  user                       User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mockTestId                 String
+  mockTest                   MockTest                @relation(fields: [mockTestId], references: [id], onDelete: Cascade)
+  status                     SessionStatus           @default(ONGOING)
+  startedAt                  DateTime                @default(now())
+  completedAt                DateTime?
+  remainingSeconds           Int
+  violationsCount            Int                     @default(0)
+  finalScore                 Float?
+  // The actual total marks for THIS attempt, as computed by the scoring engine at submit
+  // time (sum of each question's real positive mark). Deliberately separate from
+  // MockTest.maxMarks, which is a cached, admin-set value on the test record that can
+  // silently drift out of sync with the real per-question marks (e.g. after a bulk marks
+  // edit) — falling back to it produces a wrong denominator like "60 / 200" when the real
+  // total is 100. Nullable because older sessions predate this column.
+  maxScore                   Float?
+  accuracyPercentage         Float?
+  timeSpentSeconds           Int                     @default(0)
+  responses                  QuestionResponseState[]
+  createdAt                  DateTime                @default(now())
+  currentSectionIndex        Int                     @default(0)
+  currentQuestionIndex       Int                     @default(0)
+  testbookRank               Int?
+  testbookPercentile         Float?
+  source                     String                  @default("web")
+  // Full in-progress exam state saved by the web exam terminal (answers, review marks,
+  // visited questions, timer, position, submitted sections) so an ongoing test survives a
+  // refresh, closed tab or power cut. progressSavedAt is the client's save time (epoch ms);
+  // older saves never overwrite newer ones. Read/written with raw SQL in api/db/route.ts.
+  progressSnapshot           Json?
+  progressSavedAt            Float?
+
+  @@map("user_test_sessions")
+}
+
+// 11. Individual Question State in Active Sitting
+model QuestionResponseState {
+  id                  String               @id @default(uuid())
+  sessionId           String
+  session             UserTestSession      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  questionId          String
+  selectedOptionIndex Int?
+  numericValue        String? // numerical-answer questions (JEE Section B): the typed answer
+  state               Int                  @default(1) // 1: NOT_VISITED, 2: NOT_ANSWERED, 3: ANSWERED, 4: MARKED_FOR_REVIEW, 5: ANSWERED_AND_MARKED_FOR_REVIEW
+  elapsedSeconds      Int                  @default(0)
+  updatedAt           DateTime             @updatedAt
+
+  @@unique([sessionId, questionId])
+  @@map("question_response_states")
+}
+
+// 12. Notices & Advisory Board
+model Notice {
+  id          String   @id @default(uuid())
+  title       String
+  titleHi     String?  @default("")
+  date        String
+  publishDate String
+  type        String
+  category    String   // notice, result, admit_card
+  url         String?
+  rawUrl      String?
+  lastDate    String?
+  imageUrl    String?
+  contentHtml String?  @db.Text
+  createdAt   DateTime @default(now())
+
+  @@map("notices")
+}
+
+// 13. Reported Questions from Candidates
+model ReportedQuestion {
+  id            String   @id @default(uuid())
+  questionId    String
+  questionText  String   @default("")
+  mockTestId    String   @default("")
+  mockTestTitle String   @default("")
+  message       String
+  userId        String?
+  candidateCode String?
+  // Where the question is and what the student picked (filled in by the server)
+  examName       String   @default("")
+  sectionName    String   @default("")
+  questionNumber Int?
+  language       String   @default("en")
+  reason         String   @default("")
+  source         String   @default("web")
+  createdAt     DateTime @default(now())
+
+  @@index([questionId])
+  @@map("reported_questions")
+}
+
+// 14. Support Team Chat Messages
+model SupportMessage {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sender    String   // "STUDENT" or "ADMIN"
+  message   String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@map("support_messages")
+}
+
+// 15. User Feedback & Ratings
+model Feedback {
+  id             String   @id @default(uuid())
+  userId         String
+  userEmail      String   @default("")
+  userFullName   String   @default("")
+  testId         String
+  testTitle      String   @default("")
+  platformRating Int      // 1-5 rating for web/app
+  examRating     Int      // 1-5 rating for exam
+  feedbackText   String?
+  source         String   @default("web") // "web" or "app"
+  createdAt      DateTime @default(now())
+
+  @@map("feedbacks")
+}
+
+// 16. User Suggestions for MockTest Hub Team
+model Suggestion {
+  id           String   @id @default(uuid())
+  userId       String?
+  name         String   @default("")
+  email        String   @default("")
+  category     String   @default("General") // "General", "New Exam Request", "Feature Request", "UI/UX Improvement", "Bug Report"
+  message      String
+  status       String   @default("PENDING") // "PENDING", "REVIEWED", "RESOLVED"
+  adminReply   String?
+  source       String   @default("web") // "web", "mobile_web", "app"
+  createdAt    DateTime @default(now())
+
+  @@map("suggestions")
+}
+
+// 17. Vocabulary Items
+model Vocab {
+  id           Int      @id @default(autoincrement())
+  word         String
+  pos          String   @default("(verb)")
+  hindiMeaning String
+  meaning      String
+  synonyms     String[]
+  antonyms     String[]
+  usage        String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("vocabs")
+}
+
+// 18. Practice Series Section Attempts
+model PracticeSession {
+  id            String   @id @default(uuid())
+  userId        String
+  categoryId    String
+  sectionIndex  Int
+  correct       Int      @default(0)
+  wrong         Int      @default(0)
+  unattempted   Int      @default(0)
+  attempted     Int      @default(0)
+  total         Int      @default(25)
+  accuracy      Float    @default(0)
+  responses     Json?
+  completedAt   DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([userId, categoryId, sectionIndex])
+  @@map("practice_sessions")
+}
+
+// 19. Document Locker Types
+enum LockerDocType {
+  PHOTO
+  SIGNATURE
+  ADMIT_CARD
+  APPLICATION_FORM
+  CERTIFICATE
+  ID_PROOF
+  OTHER
+}
+
+// 20. Document Locker (Metadata pointing to user's Google Drive)
+model LockerDocument {
+  id               String        @id @default(uuid())
+  userId           String
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  title            String
+  docType          LockerDocType @default(OTHER)
+  examName         String?
+  year             Int?
+  
+  // Google Drive Metadata
+  driveFileId      String
+  driveFolderId    String?
+  driveViewUrl     String?
+  driveDownloadUrl String?
+  thumbnailUrl     String?
+  
+  mimeType         String
+  fileSizeBytes    Int           @default(0)
+  tags             Json?
+  
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@index([userId])
+  @@map("locker_documents")
+}
+
+// 21. Contact Inquiries from Contact Us page
+model ContactInquiry {
+  id          String   @id @default(uuid())
+  name        String
+  email       String
+  phone       String?
+  subject     String   @default("general") // general, locker, tests, pass, feedback, other
+  message     String
+  status      String   @default("PENDING") // PENDING, REPLIED, RESOLVED, ARCHIVED
+  adminNotes  String?
+  ipAddress   String?
+  source      String   @default("web") // web, mobile
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([status])
+  @@index([createdAt])
+  @@map("contact_inquiries")
+}
+
+// 22. Contact Links & Social Channels Configuration
+model ContactLink {
+  id              String   @id // 'email', 'telegram', 'youtube', 'instagram', 'x', 'reddit', 'whatsapp'
+  name            String
+  badgeText       String   @default("")
+  badgeBg         String   @default("")
+  badgeTextColor  String   @default("text-white")
+  iconType        String   @default("link")
+  handle          String   @default("")
+  url             String   @default("")
+  descriptionEn   String   @default("")
+  descriptionHi   String   @default("")
+  category        String   @default("primary") // primary, social, community
+  orderIndex      Int      @default(0)
+  isEnabled       Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("contact_links")
+}
+
+// 23. Typing Exam Categories (e.g. SSC CGL DEST, CHSL, RRB NTPC)
+model TypingCategory {
+  id          String       @id @default(uuid())
+  name        String
+  nameHi      String       @default("")
+  description String       @default("")
+  icon        String       @default("Keyboard")
+  logoUrl     String       @default("")
+  orderIndex  Int          @default(0)
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  tests       TypingTest[]
+
+  @@map("typing_categories")
+}
+
+// 24. Typing Tests (each test has a passage + settings)
+model TypingTest {
+  id                   String          @id @default(uuid())
+  title                String
+  titleHi              String          @default("")
+  categoryId           String
+  category             TypingCategory  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  passageId            String          @default("")
+  passageText          String          @default("")
+  demoPassageText      String          @default("")
+  demoDurationMinutes  Float           @default(1)
+  breakDurationMinutes Float           @default(1)
+  mainDurationMinutes  Float           @default(10)
+  qualifyingWpm        Float           @default(35)
+  maxErrorPercentage   Float           @default(5)
+  backspaceRule        String          @default("ALLOWED")
+  enableBackspace      Boolean         @default(true)
+  allowRetype          Boolean         @default(false)
+  highlightAllowed     Boolean         @default(false)
+  language             String          @default("en")
+  difficulty           String          @default("Medium")
+  instructions         String          @default("")
+  orderIndex           Int             @default(0)
+  isActive             Boolean         @default(true)
+  totalAttempts        Int             @default(0)
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  attempts             TypingAttempt[]
+
+  @@index([categoryId])
+  @@index([language])
+  @@map("typing_tests")
+}
+
+// 25. User Typing Attempt Results
+model TypingAttempt {
+  id                  String     @id @default(uuid())
+  userId              String     @default("guest")
+  userName            String     @default("Student")
+  testId              String
+  test                TypingTest @relation(fields: [testId], references: [id], onDelete: Cascade)
+  testTitle           String     @default("")
+  categoryName        String     @default("")
+  grossWpm            Float      @default(0)
+  netWpm              Float      @default(0)
+  accuracyPercentage  Float      @default(0)
+  totalKeystrokes     Int        @default(0)
+  correctKeystrokes   Int        @default(0)
+  errorKeystrokes     Int        @default(0)
+  fullMistakes        Int        @default(0)
+  halfMistakes        Int        @default(0)
+  totalMistakes       Int        @default(0)
+  errorPercentage     Float      @default(0)
+  backspaceCount      Int        @default(0)
+  timeSpentSeconds    Int        @default(0)
+  allocatedTimeSeconds Int       @default(0)
+  isQualified         Boolean    @default(false)
+  language            String     @default("en")
+  typedText           String     @default("")
+  targetText          String     @default("")
+  allowRetype         Boolean?
+  retypeCycles        Int?
+  detailedMistakes    Json?
+  completedAt         DateTime   @default(now())
+  createdAt           DateTime   @default(now())
+
+  @@index([userId])
+  @@index([testId])
+  @@index([completedAt])
+  @@map("typing_attempts")
+}

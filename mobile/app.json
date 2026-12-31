@@ -1,0 +1,53 @@
+{
+  "expo": {
+    "name": "MockTest Hub",
+    "slug": "mobile",
+    "scheme": "mocktesthub",
+    "version": "1.0.1",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.mocktesthub",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "UIBackgroundModes": [
+          "fetch"
+        ]
+      }
+    },
+    "android": {
+      "package": "com.mocktesthub",
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "platforms": [
+      "android",
+      "ios"
+    ],
+    "plugins": [
+      "expo-image",
+      "expo-web-browser"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "3198adcc-154c-4fb3-93e2-2e1bc64587ac"
+      },
+      "googleWebClientId": "570110856860-a2h946nit7obiguglnjedffflto1oq95.apps.googleusercontent.com",
+      "googleAndroidClientId": "570110856860-vmpk8qihkb834ihj1grthuf3kumc65q6.apps.googleusercontent.com"
+    },
+    "owner": "leo_2047",
+    "runtimeVersion": "1.0.0",
+    "updates": {
+      "url": "https://u.expo.dev/3198adcc-154c-4fb3-93e2-2e1bc64587ac",
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    }
+  }
+}

@@ -1,0 +1,72 @@
+# Dependencies
+node_modules/
+**/node_modules/
+.pnp
+.pnp.js
+
+# Testing
+coverage/
+
+# Next.js & Build outputs
+.next/
+**/.next/
+out/
+build/
+dist/
+target/
+
+# Env files
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+.env*.local
+
+# IDEs and Editors
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.expo/
+.npm/
+
+# System Files
+.DS_Store
+Thumbs.db
+
+# Android build outputs (too large for GitHub)
+*.apk
+*.aab
+
+# Scratch directory
+scratch/
+
+# Database backups (contain users' personal data — never commit)
+database_backup/
+database_backup*
+FULL_DATABASE_BACKUP*.json
+*DATABASE_BACKUP*
+*_backup.json
+*.zip
+backup_database.js
+restore_database.js
+
+# Temporary scraper dumps
+web/*.html
+web/*.txt
+
+
+# Firebase private keys (never commit)
+*service-account*.json
+*firebase-adminsdk*.json
+google-services*.json*
+
+# Question banks (paid content; kept out of the public repo)
+question-banks/
+
+.vercel
+.env*
