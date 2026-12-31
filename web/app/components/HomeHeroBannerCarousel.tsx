@@ -3,7 +3,8 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { useAuth } from '../AuthContext';
+import { useAuth, type Notice } from '../AuthContext';
+import { BANNER_IMAGE_SIZES, bannerImageSrc } from '../lib/bannerImage';
 import { TRANSLATIONS } from '../translations';
 import {
   ChevronLeft,
@@ -13,6 +14,8 @@ import {
 
 interface HomeHeroBannerCarouselProps {
   onOpenPassClaim?: () => void;
+  /** Banners sent with the page's HTML (shown until the notices list has loaded) */
+  initialBanners?: Notice[];
 }
 
 interface BannerSlide {
@@ -36,16 +39,18 @@ interface BannerSlide {
   onClick?: () => void;
 }
 
-export default function HomeHeroBannerCarousel({ onOpenPassClaim }: HomeHeroBannerCarouselProps) {
+export default function HomeHeroBannerCarousel({ onOpenPassClaim, initialBanners = [] }: HomeHeroBannerCarouselProps) {
   const { language, noticesList } = useAuth();
   const isHindi = language === 'hi';
 
   // Extract ONLY banners uploaded by admin (notices or announcements with a valid imageUrl)
+  // Until the notices list has loaded, use the banners that came with the page's HTML
   const adminBanners = useMemo(() => {
-    return (noticesList || []).filter(
+    const fromNotices = (noticesList || []).filter(
       (n) => Boolean(n.imageUrl && n.imageUrl.trim() !== '')
     );
-  }, [noticesList]);
+    return fromNotices.length > 0 ? fromNotices : initialBanners;
+  }, [noticesList, initialBanners]);
 
   // Map admin banners to slides
   const allSlides: BannerSlide[] = useMemo(() => {
@@ -151,15 +156,16 @@ export default function HomeHeroBannerCarousel({ onOpenPassClaim }: HomeHeroBann
         >
           {shouldLoadImage ? (
             <Image
-              src={slide.imageUrl.trim().replace(/^http:\/\//i, 'https://')}
+              src={bannerImageSrc(slide.imageUrl)}
               alt={slide.headlineMain}
               fill
-              sizes="(max-width: 640px) 100vw, 90vw"
+              sizes={BANNER_IMAGE_SIZES}
               // PERF: next/image resizes + re-encodes (WebP/AVIF) admin-uploaded
               // banners on the fly — raw uploads here have run 1.3-2.3MB each;
               // optimized for this slot they're typically a few hundred KB.
               className="object-contain object-center rounded-xl sm:rounded-2xl md:rounded-3xl select-none pointer-events-none border-0 transition-transform duration-300 group-hover:scale-[1.01]"
-              priority={isCenter}
+              loading={isCenter ? 'eager' : 'lazy'}
+              fetchPriority={isCenter ? 'high' : 'auto'}
             />
           ) : (
             <div className="w-full h-full rounded-xl sm:rounded-2xl md:rounded-3xl bg-slate-200/70 dark:bg-slate-800/60 animate-pulse" />

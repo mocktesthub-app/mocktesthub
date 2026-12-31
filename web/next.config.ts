@@ -19,7 +19,7 @@ const nextConfig: NextConfig = {
     root: path.resolve(__dirname, '..'),
   },
 
-  // PERF: Cache optimized images for 24 hours and serve WebP/AVIF formats.
+  // PERF: Cache optimized images for 30 days and serve WebP/AVIF formats.
   // remotePatterns is a wildcard because admin-uploaded banner/notice images can
   // point at whatever external host an admin pastes a URL from (ibb.co today,
   // but nothing stops a different host next time) — this lets next/image
@@ -27,7 +27,7 @@ const nextConfig: NextConfig = {
   // cuts multi-MB banner uploads down to what the page displays.
   images: {
     formats: ['image/webp', 'image/avif'],
-    minimumCacheTTL: 86400,
+    minimumCacheTTL: 30 * 24 * 3600, // banner URLs never change content (a new upload gets a new URL)
     remotePatterns: [{ protocol: 'https', hostname: '**' }],
   },
 
